@@ -1,0 +1,359 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>VariantPilot</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: engineering datasheet, exact and calm, a master-data desk tool
+   IDEA: the release sheet a planner signs: drawing, derivation log, price build-up
+   PICTURE: live part drawing, parent ghost under new variant, with the verdict beside it
+   COLOUR and TYPE: cobalt strip, white, black, pale cobalt zones, one red-orange for "needs you"; Space Grotesk + Inter
+   LAYOUT: form left, drawing and key figures right, then stacked sections in workflow order */
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0a0d18);--ink:light-dark(#0b0d12,#e9ecf5);--mut:light-dark(#5b6275,#98a0b8);--zone:light-dark(#eef2ff,#121a33);--line:light-dark(#d5dbee,#25304f);--co:#1240e0;--co2:light-dark(#1240e0,#7d9bff);--hu:light-dark(#d5401a,#ff7a52);--hub:light-dark(#fff1ec,#2a1410);--ok:light-dark(#0f7a4a,#4fd39a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3,.num{font-family:"Space Grotesk",Inter,sans-serif}
+h1{font-size:clamp(28px,4vw,40px);line-height:1.05;margin:0;font-weight:600;text-wrap:balance}
+h2{font-size:24px;line-height:1.15;margin:0 0 6px;font-weight:600;text-wrap:balance}
+h3{font-size:16px;margin:0 0 8px;font-weight:600}
+p{margin:0 0 10px}.mut{color:var(--mut)}.sm{font-size:13px}
+.strip{background:var(--co);color:#fff;padding:18px max(5vw,16px)}
+.strip p{margin:6px 0 0;opacity:.88;max-width:70ch}
+.nav{display:flex;gap:6px;overflow-x:auto;padding:8px max(5vw,16px);border-bottom:1px solid var(--line);background:var(--bg);position:sticky;top:0;z-index:5}
+.nav a{flex:none;color:var(--ink);text-decoration:none;font-size:14px;padding:8px 12px;border-radius:6px}.nav a:hover{background:var(--zone)}
+.band{padding:clamp(22px,3.5vw,48px) max(5vw,16px);max-width:1340px;margin:0 auto}
+.band+.band{border-top:1px solid var(--line)}
+.top{display:grid;grid-template-columns:minmax(0,360px) minmax(0,1fr);gap:24px}
+@media(max-width:900px){.top{grid-template-columns:minmax(0,1fr)}}
+.card{background:var(--zone);border-radius:10px;padding:16px}
+label{display:block;font-size:13px;color:var(--mut);margin:0 0 3px}
+input,select{width:100%;font:16px Inter,sans-serif;padding:9px 10px;min-height:44px;border:1px solid var(--line);border-radius:7px;background:var(--bg);color:var(--ink)}
+input:focus,select:focus,button:focus-visible{outline:2px solid var(--co2);outline-offset:1px}
+.g2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 12px}
+.g3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px 12px}
+button{font:500 15px Inter,sans-serif;min-height:44px;padding:9px 14px;border-radius:7px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer}
+button.pri{background:var(--co);border-color:var(--co);color:#fff}button:disabled{opacity:.45;cursor:not-allowed}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:14px}.chips button{font-size:13px;min-height:36px;padding:6px 10px}
+.chips button.on{background:var(--co);color:#fff;border-color:var(--co)}
+.hero{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:18px}
+@media(max-width:1100px){.hero{grid-template-columns:minmax(0,1fr)}}
+.fig{position:relative;min-height:340px;border:1px solid var(--line);border-radius:10px;background:var(--bg)}
+.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+.leg{position:absolute;left:12px;bottom:10px;font-size:13px;display:flex;gap:14px;flex-wrap:wrap}
+.leg i{display:inline-block;width:18px;height:3px;vertical-align:middle;margin-right:5px}
+.kf{display:grid;gap:10px;align-content:start}
+.k{border-left:3px solid var(--co2);padding:4px 0 4px 12px}
+.k .num{font-size:clamp(26px,3vw,36px);font-weight:600;line-height:1.1}
+.k.hu{border-color:var(--hu)}.k.hu .num{color:var(--hu)}
+.verdict{padding:10px 12px;border-radius:8px;font-weight:500}
+.v-dup{background:var(--hub);color:var(--hu)}.v-ok{background:var(--zone)}.v-low{background:var(--hub)}
+.bar{height:8px;background:var(--line);border-radius:4px;overflow:hidden}.bar>i{display:block;height:100%;background:var(--co2)}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th{text-align:left;font-weight:600;font-size:13px;color:var(--mut);border-bottom:1px solid var(--line);padding:8px 8px}
+td{border-bottom:1px solid var(--line);padding:8px;vertical-align:top}
+td.r,th.r{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+tr.pick{cursor:pointer}tr.pick:hover td{background:var(--zone)}tr.sel td{background:var(--zone)}
+.tag{display:inline-block;font-size:12px;font-weight:600;padding:2px 8px;border-radius:20px;white-space:nowrap}
+.t-carry{background:var(--line);color:var(--ink)}.t-derive{background:var(--co);color:#fff}.t-human{background:var(--hu);color:#fff}
+.cols{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:14px 0}
+@media(max-width:700px){.cols{grid-template-columns:minmax(0,1fr)}}
+.col{border-radius:10px;padding:14px;background:var(--zone)}.col .num{font-size:34px;font-weight:600;line-height:1}
+.col.h{background:var(--hub)}.col.h .num{color:var(--hu)}
+.dec{border:1px solid var(--hu);border-radius:10px;padding:14px;margin:10px 0;background:var(--hub)}
+.dec.done{border-color:var(--ok);background:var(--zone)}
+.dec .opts{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.dec .opts button.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.why{font-size:13px;color:var(--mut)}
+code{font:13px ui-monospace,Menlo,monospace;overflow-wrap:anywhere}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px}@media(max-width:900px){.two{grid-template-columns:minmax(0,1fr)}}
+.wf{display:grid;gap:6px}.wf .row{display:grid;grid-template-columns:150px minmax(0,1fr) 90px;gap:10px;align-items:center;font-size:14px}
+.wf .trk{position:relative;height:18px}.wf .trk i{position:absolute;top:0;height:100%;border-radius:3px}
+.hm{display:grid;grid-template-columns:110px repeat(4,minmax(0,1fr));gap:3px;font-size:12px}
+.hm div{padding:6px 4px;text-align:center;border-radius:4px;white-space:nowrap}.hm .cur{outline:2px solid var(--hu);outline-offset:-2px;font-weight:700}
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}.tabs button.on{background:var(--ink);color:var(--bg)}
+pre{background:var(--zone);padding:14px;border-radius:8px;max-height:420px;font-size:12.5px;overflow:auto}
+.scroll{overflow-x:auto}html{scroll-padding-top:72px}
+.rel{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:12px 0}
+.note{font-size:13px;color:var(--mut);margin-top:24px}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mut)}.stack td:empty{display:none}.wf .row{grid-template-columns:100px minmax(0,1fr) 76px}.g3{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(prefers-reduced-motion:no-preference){.bar>i,.wf .trk i{transition:width .35s,left .35s}}
+</style><script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script></head><body>
+<header class="strip"><h1>VariantPilot: new part to SAP proposal in one pass</h1>
+<p>Describe the new part. The desk finds the part it descends from, carries over what doesn't change, derives what scales, prices the delta, and sends only real decisions to you.</p></header>
+<nav class="nav"><a href="#s-part">New part</a><a href="#s-parent">Parent match</a><a href="#s-master">Master record</a><a href="#s-plan">Planning</a><a href="#s-price">Price</a><a href="#s-sap">SAP proposal</a><a href="#s-roi">Business impact</a></nav>
+
+<section class="band" id="s-part"><div class="top">
+<form class="card" id="f" onsubmit="return false">
+<h3>New part request</h3><p class="sm mut">Try a scenario, or edit any value; everything recomputes live.</p>
+<div class="chips" id="presets"></div>
+<div class="g2"><div><label for="fam">Family</label><select id="fam"><option value="SH">Shaft</option><option value="FL">Flange</option><option value="BR">Bracket</option></select></div>
+<div><label for="mat">Material</label><select id="mat"></select></div></div>
+<div class="g3" style="margin-top:10px" id="dims"></div>
+<div class="g3" style="margin-top:10px"><div><label for="tol">Bore tolerance</label><select id="tol"><option>IT11</option><option>IT9</option><option>IT7</option><option>IT6</option></select></div>
+<div><label for="ra">Finish Ra µm</label><select id="ra"><option value="3.2">3.2</option><option value="1.6">1.6</option><option value="0.8">0.8</option></select></div>
+<div><label for="ht">Heat treat</label><select id="ht"><option value="0">None</option><option value="1">Q&amp;T</option></select></div></div>
+</form>
+<div class="hero"><div class="fig" id="fig"><svg id="svg" role="img" aria-label="Drawing of new part over its parent"></svg><div class="leg"><span><i style="background:var(--mut)"></i>Parent</span><span><i style="background:var(--co2)"></i>New variant</span></div></div>
+<div class="kf" id="kf"></div></div>
+</div></section>
+
+<section class="band" id="s-parent"><h2 id="parH">Parent match</h2><p class="mut sm">Ranked by geometric similarity (envelope, bore ratios, depth, hole pattern), not by description or number. Click a row to use a different parent.</p>
+<div class="scroll"><table class="stack" id="candT"></table></div></section>
+
+<section class="band" id="s-master"><h2 id="masH">Master record proposal</h2><p class="mut sm">Every attribute sorted into one of three groups. Carried fields need nobody; derived fields show their reasoning; only decisions reach a person.</p>
+<div class="cols" id="cols"></div><div id="decs"></div>
+<div class="tabs" id="gtabs"></div><div class="scroll"><table class="stack" id="masT"></table></div></section>
+
+<section class="band" id="s-plan"><h2 id="plH">Planning parameters</h2><p class="mut sm">Derived from how comparable parts actually behave, not copied from whichever record was open last.</p>
+<div class="two"><div><h3>Comparable parts</h3><div class="scroll"><table id="compT"></table></div></div><div><h3>Proposed parameters</h3><table class="stack" id="plT"></table></div></div></section>
+
+<section class="band" id="s-price"><h2 id="prH">Price</h2><p class="mut sm">Parent price plus the cost delta, valued at the parent's realised markup. Machining cost depends on material × tolerance × depth together, never a flat per-feature rate.</p>
+<div class="two"><div><h3>Delta build-up</h3><div class="wf" id="wf"></div><div id="naive" style="margin-top:16px"></div></div>
+<div><h3>Why flat rates fail: cost of this bore</h3><p class="sm mut">Same bore geometry, every material and tolerance. The highlighted cell is this part.</p><div class="hm" id="hm"></div></div></div></section>
+
+<section class="band" id="s-sap"><h2>SAP proposal</h2><p class="mut sm">A proposal a person releases into the existing ERP (MM01 / BAPI_MATERIAL_SAVEDATA field names), not a parallel database.</p>
+<div class="rel"><button class="pri" id="relB">Release proposal</button><span id="relS" class="sm"></span></div>
+<div class="tabs"><button class="on" data-x="json">JSON</button><button data-x="csv">CSV</button><button id="cpB">Copy</button><span id="cpS" class="sm mut" style="align-self:center"></span></div>
+<pre id="out"></pre>
+<p class="note">Synthetic catalogue of generated parts with made-up numbers, suppliers, prices and demand, for demonstration only.</p></section>
+
+<section class="band" id="s-roi"><h2 id="roiH">Business impact</h2><p class="mut sm">Plug in your own baseline. Figures assume 250 working days.</p>
+<div class="two"><form class="card" id="roiF" onsubmit="return false"><div class="g2">
+<div><label for="r_n">New part numbers per day</label><input id="r_n" type="number" min="0" value="1000"></div>
+<div><label for="r_dup">Duplicate rate %</label><input id="r_dup" type="number" min="0" max="100" value="20"></div>
+<div><label for="r_min">Minutes saved per record</label><input id="r_min" type="number" min="0" value="18"></div>
+<div><label for="r_rate">Loaded hourly rate €</label><input id="r_rate" type="number" min="0" value="75"></div>
+<div><label for="r_dupc">Lifetime cost per duplicate €</label><input id="r_dupc" type="number" min="0" value="1200"></div>
+<div><label for="r_q">Quote time today, days</label><input id="r_q" type="number" min="0" step="0.5" value="3"></div></div></form>
+<div class="kf" id="roiK"></div></div></section>
+<script>
+{
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const f=(x,d=0)=>Number(x).toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d});
+const eur=x=>(x<0?'−':'')+'€'+f(Math.abs(x),2);
+let seed=20261119;const R=()=>{seed|=0;seed=seed+0x6D2B79F5|0;let t=Math.imul(seed^seed>>>15,1|seed);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296};
+const N=()=>Math.sqrt(-2*Math.log(R()+1e-9))*Math.cos(6.2832*R());
+const pick=a=>a[Math.floor(R()*a.length)];
+const MATS={AL:{name:'EN AW-6061 T6',rho:2.70,eur:4.20,mach:1.0,bk:'3000',mg:'RM-AL',sup:['V-10421 Alu-Metall GmbH','V-10477 LightAlloy BV'],lt:7},
+S235:{name:'S235JR',rho:7.85,eur:1.35,mach:0.6,bk:'3001',mg:'RM-ST',sup:['V-10088 Stahlhandel Nord'],lt:8},
+C45:{name:'C45E',rho:7.85,eur:1.70,mach:0.5,bk:'3001',mg:'RM-ST',sup:['V-10088 Stahlhandel Nord','V-10140 Blankstahl AG'],lt:10},
+CRMO:{name:'42CrMo4 Q&T',rho:7.85,eur:2.45,mach:0.35,bk:'3002',mg:'RM-AS',sup:['V-10512 Edelstahlwerk Süd'],lt:14},
+SS:{name:'1.4404 (316L)',rho:8.0,eur:5.90,mach:0.25,bk:'3003',mg:'RM-SS',sup:['V-10512 Edelstahlwerk Süd','V-10601 Inox Supply'],lt:15},
+MS:{name:'CuZn39Pb3 brass',rho:8.47,eur:7.60,mach:1.4,bk:'3004',mg:'RM-CU',sup:['V-10733 Messing Union'],lt:10}};
+const MK=Object.keys(MATS),TOLS=['IT11','IT9','IT7','IT6'],TF=[1,1.4,2.2,3.0],RATE=1.65;
+const FAM={SH:{n:'SHAFT',cls:'CL_SHAFT',dispo:'M12',pc:'PC-1210',L:{A:'Outer Ø',C:'Length',d:'Bore Ø',t:'Bore depth',n:'Cross holes',h:'Hole Ø'}},
+FL:{n:'FLANGE',cls:'CL_FLANGE',dispo:'M14',pc:'PC-1240',L:{A:'Outer Ø',C:'Thickness',d:'Centre bore Ø',n:'Bolt holes',h:'Hole Ø'}},
+BR:{n:'BRACKET',cls:'CL_BRACKET',dispo:'M17',pc:'PC-1270',L:{A:'Length',B:'Width',C:'Thickness',d:'Seat bore Ø',t:'Seat depth',n:'Holes',h:'Hole Ø'}}};
+const DK=['A','B','C','d','t','n','h'];
+const norm=p=>{if(p.fam!=='BR')p.B=p.A;if(p.fam==='FL')p.t=p.d>0?p.C:0;if(!p.d)p.t=0;if(!p.n)p.h=0;return p};
+const PI4=Math.PI/4;
+function geo(p){let env,cut,blank,area;
+ if(p.fam==='SH'){env=PI4*p.A**2*p.C;cut=PI4*p.d**2*p.t+p.n*PI4*p.h**2*p.A;blank=PI4*(p.A+3)**2*(p.C+5);area=Math.PI*p.A*p.C}
+ else if(p.fam==='FL'){env=PI4*p.A**2*p.C;cut=PI4*p.d**2*p.C+p.n*PI4*p.h**2*p.C;blank=PI4*(p.A+4)**2*(p.C+3);area=Math.PI*p.A*p.C+Math.PI*p.A**2/2}
+ else{env=p.A*p.B*p.C;cut=PI4*p.d**2*p.t+p.n*PI4*p.h**2*p.C;blank=(p.A+6)*(p.B+6)*(p.C+3);area=2*p.A*p.B+2*p.C*(p.A+p.B)}
+ return{env,vol:env-cut,blank,area}}
+function drill(d,t,m,ti){if(d<=0||t<=0)return 0;const mc=MATS[m].mach,fr=160*mc**0.8,ld=t/d;
+ const dF=ld<=3?1:ld<=8?1+0.18*(ld-3):1.9+0.3*(ld-8);const tF=1+(TF[ti]-1)*(1/mc)**0.5*(1+0.06*Math.max(0,ld-3));
+ return(t/fr)*dF*tF*Math.max(1,d/16)**0.7+0.3}
+function cost(p,Q){const g=geo(p),M=MATS[p.mat],ti=TOLS.indexOf(p.tol);
+ const kg=g.vol*M.rho/1e6,kgB=g.blank*M.rho/1e6;
+ const rough=(g.blank-g.env)/1000/(25*M.mach)+g.area/(6000*M.mach);
+ const fin=p.ra<=0.8?g.area/900/M.mach**0.5:p.ra<=1.6?g.area/(3000*M.mach):0;
+ const bore=drill(p.d,p.t,p.mat,ti),holes=p.n*drill(p.h,p.fam==='SH'?p.A:p.C,p.mat,0);
+ const setups=1+(p.n>0?1:0)+(ti>=2?1:0)+(p.ra<=0.8?1:0),setupMin=setups*(40+15*ti),insp=0.5+[0,0.5,2,4][ti];
+ const c={mat:kgB*M.eur*1.08,mach:(rough+fin)*RATE,bore:bore*RATE,holes:holes*RATE,setup:setupMin*RATE/Q,insp:insp*RATE,ht:p.ht?kg*2.8+1.5:0};
+ const total=Object.values(c).reduce((a,b)=>a+b,0);
+ return{...c,total,kg,kgB,vol:g.vol,machMin:rough+fin+bore+holes,setupMin,setups,inspMin:insp,setupCost:setupMin*RATE}}
+function planP(p,D,cv){const c0=cost(p,100),S=c0.setupCost,H=0.22*c0.total;
+ const lot=D<60?'EX':'FX';let Q=lot==='EX'?Math.max(1,Math.round(D/12)):Math.max(10,Math.round(Math.sqrt(2*D*S/H)/10)*10);
+ const c=cost(p,Q),lt=MATS[p.mat].lt+4+Math.ceil((c.setupMin+Q*c.machMin)/450)+(p.ht?6:0);
+ const sm=D/12*cv,ss=Math.ceil(1.65*sm*Math.sqrt(lt/21)),mrp=D>=600&&cv<0.6?'VB':'PD';
+ return{D,cv,Q,lot,lt,ss,mrp,minbe:mrp==='VB'?Math.ceil(D/250*lt+ss):0,S,H,c}}
+const desc=p=>{const F=FAM[p.fam].n;const dim=p.fam==='BR'?`${p.A}X${p.B}X${p.C}`:`D${p.A}X${p.C}`;return `${F} ${dim}${p.d?' B'+p.d:''}${p.n?' '+p.n+'H'+p.h:''} ${p.mat} ${p.tol}`.slice(0,40)};
+// synthetic catalogue
+const BASES={SH:[[30,30,120,10,40,0,0,'AL'],[40,40,180,16,60,2,6,'C45'],[50,50,240,20,80,0,0,'CRMO'],[25,25,90,8,30,1,5,'MS'],[60,60,300,25,120,2,8,'C45'],[35,35,150,12,150,0,0,'SS']],
+FL:[[80,80,12,30,12,4,9,'S235'],[100,100,15,40,15,6,11,'S235'],[120,120,18,50,18,6,13,'C45'],[60,60,10,20,10,4,6.6,'AL'],[150,150,20,70,20,8,13,'SS']],
+BR:[[120,60,10,20,10,4,9,'AL'],[160,80,12,25,12,4,11,'S235'],[90,40,8,12,8,2,6.6,'AL'],[200,100,15,30,15,6,13,'C45'],[140,70,10,0,0,4,9,'S235']]};
+const CAT=[];let MN=400100;
+for(const fam in BASES)BASES[fam].forEach((b,bi)=>{const baseD=Math.exp(4+R()*3);
+ for(let k=0;k<9;k++){const p={fam,A:b[0],B:b[1],C:b[2],d:b[3],t:b[4],n:b[5],h:b[6],mat:b[7],tol:'IT9',ra:3.2,ht:0};
+  if(k>0){const s=pick([-.2,-.1,0,0,.1,.15]);p.A=Math.round(p.A*(1+s));p.B=fam==='BR'?Math.round(p.B*(1+pick([-.1,0,.1]))):p.A;p.C=Math.round(p.C*(1+pick([-.25,-.1,0,0,.1,.2])));
+   if(p.d)p.d=Math.max(4,p.d+pick([-4,-2,0,0,2,4]));if(p.t&&fam!=='FL')p.t=Math.min(fam==='SH'?p.C:p.C,Math.round(p.t*(1+pick([-.2,0,0,.25]))));
+   if(p.n)p.n=Math.max(0,p.n+pick([-2,0,0,2]));if(R()<.25)p.mat=pick(MK)}
+  p.tol=pick(['IT11','IT9','IT9','IT7','IT7','IT6'].slice(0,p.mat==='SS'||p.mat==='CRMO'?5:6));p.ra=pick([3.2,3.2,1.6,1.6,0.8]);p.ht=p.mat==='CRMO'?1:0;norm(p);
+  if(fam==='BR'&&p.d)p.t=p.C;
+  const D=Math.round(baseD*Math.exp(N()*0.6)),cv=+(0.25+R()*0.7).toFixed(2),pl=planP(p,D,cv);
+  CAT.push({...p,matnr:String(MN++),maktx:desc(p),D,cv,pl,price:+(pl.c.total*1.32*(0.92+R()*0.18)).toFixed(2),sup:MATS[p.mat].sup[Math.floor(R()*MATS[p.mat].sup.length)],
+   created:`20${18+Math.floor(R()*8)}-${String(1+Math.floor(R()*12)).padStart(2,'0')}`})}});
+// similarity
+const fv=p=>{const m=Math.max(p.A,p.B);return[Math.log(p.A),Math.log(p.B),Math.log(p.C),p.d/m,p.d?p.t/p.C:0,p.n/6,p.h/15]};
+const W=[3,2,3,3,1.2,1.2,1];
+function sim(a,b){const x=fv(a),y=fv(b);let s=0;for(let i=0;i<7;i++)s+=W[i]*(x[i]-y[i])**2;return Math.exp(-0.7*(Math.sqrt(s)+(a.fam!==b.fam?3:0)))}
+const same=(a,b)=>a.mat===b.mat&&a.tol===b.tol&&a.ra===b.ra&&a.ht===b.ht;
+// presets
+const byM=m=>CAT.find(c=>c.matnr===m);
+const P=(src,mod)=>{const c=byM(src);const p={fam:c.fam,A:c.A,B:c.B,C:c.C,d:c.d,t:c.t,n:c.n,h:c.h,mat:c.mat,tol:c.tol,ra:c.ra,ht:c.ht,...mod(c)};return norm(p)};
+const sh=CAT.filter(c=>c.fam==='SH'),fl=CAT.filter(c=>c.fam==='FL'),br=CAT.filter(c=>c.fam==='BR');
+const PRE=[['Larger bore',()=>P(sh[10].matnr,c=>({d:c.d+4}))],
+['Material swap to stainless',()=>P(fl[20].matnr,c=>({mat:'SS',tol:'IT7',ht:0}))],
+['Near-duplicate',()=>P(br[3].matnr,c=>({A:c.A,C:c.C}))],
+['Deep, tight bore in 42CrMo4',()=>P(sh[1].matnr,c=>({mat:'CRMO',ht:1,tol:'IT6',t:Math.min(c.C,c.d*11)}))],
+['Longer shaft, more holes',()=>P(sh[38].matnr,c=>({C:Math.round(c.C*1.12),n:c.n+2,h:c.h||6}))],
+['Unfamiliar geometry',()=>norm({fam:'BR',A:420,B:35,C:30,d:0,t:0,n:12,h:17,mat:'AL',tol:'IT9',ra:1.6,ht:0})]];
+let cur=0,p=PRE[0][1](),parOv=null,dec={},gtab='all',outFmt='json',released=null;
+$('presets').innerHTML=PRE.map((x,i)=>`<button type="button" data-i="${i}">${esc(x[0])}</button>`).join('');
+$('mat').innerHTML=MK.map(k=>`<option value="${k}">${esc(MATS[k].name)}</option>`).join('');
+function dimsUI(){const L=FAM[p.fam].L;$('dims').innerHTML=DK.filter(k=>L[k]).map(k=>`<div><label for="d_${k}">${esc(L[k])}${k==='n'?'':' mm'}</label><input id="d_${k}" data-k="${k}" type="number" min="0" step="${k==='n'?1:0.5}" value="${p[k]}"></div>`).join('')}
+function toForm(){$('fam').value=p.fam;$('mat').value=p.mat;$('tol').value=p.tol;$('ra').value=String(p.ra);$('ht').value=String(p.ht);dimsUI();
+ document.querySelectorAll('#presets button').forEach((b,i)=>b.classList.toggle('on',i===cur))}
+$('presets').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;cur=+b.dataset.i;p=PRE[cur][1]();parOv=null;dec={};released=null;toForm();run()});
+$('f').addEventListener('input',e=>{const t=e.target;cur=-1;released=null;dec={};
+ if(t.id==='fam'){p.fam=t.value;const b=BASES[p.fam][0];Object.assign(p,{A:b[0],B:b[1],C:b[2],d:b[3],t:b[4],n:b[5],h:b[6]});parOv=null;dimsUI()}
+ else if(t.dataset.k){p[t.dataset.k]=Math.max(0,+t.value||0)}else if(t.id==='ra')p.ra=+t.value;else if(t.id==='ht')p.ht=+t.value;else p[t.id]=t.value;
+ if(p.fam==='SH')p.t=Math.min(p.t,p.C);norm(p);document.querySelectorAll('#presets button').forEach(b=>b.classList.remove('on'));run()});
+// drawing
+function shape(q,cls,S,ox,oy){const r=[];const sw=cls==='n'?2.2:1.4,st=cls==='n'?'var(--co2)':'var(--mut)',fill=cls==='n'?'color-mix(in srgb,var(--co2) 12%,transparent)':'none',da=cls==='n'?'':'5 4';
+ const A=q.A*S,B=q.B*S,C=q.C*S,d=q.d*S,t=q.t*S,h=Math.max(q.h*S,2);
+ if(q.fam==='SH'){const x=ox-C/2,y=oy-A/2;r.push(`<rect x="${x}" y="${y}" width="${C}" height="${A}" rx="2" fill="${fill}" stroke="${st}" stroke-width="${sw}" stroke-dasharray="${da}"/>`);
+  if(d)r.push(`<rect x="${x}" y="${oy-d/2}" width="${t}" height="${d}" fill="none" stroke="${st}" stroke-width="${sw*0.8}" stroke-dasharray="3 3"/>`);
+  for(let i=0;i<q.n;i++){const hx=x+C*(i+1)/(q.n+1);r.push(`<rect x="${hx-h/2}" y="${y}" width="${h}" height="${A}" fill="none" stroke="${st}" stroke-width="${sw*0.7}" stroke-dasharray="2 2"/>`)}
+  r.push(`<line x1="${x-8}" y1="${oy}" x2="${x+C+8}" y2="${oy}" stroke="${st}" stroke-width=".6" stroke-dasharray="10 3 2 3"/>`)}
+ else if(q.fam==='FL'){r.push(`<circle cx="${ox}" cy="${oy}" r="${A/2}" fill="${fill}" stroke="${st}" stroke-width="${sw}" stroke-dasharray="${da}"/>`);if(d)r.push(`<circle cx="${ox}" cy="${oy}" r="${d/2}" fill="var(--bg)" stroke="${st}" stroke-width="${sw}"/>`);
+  const pr=(A/2+d/2)/2;for(let i=0;i<q.n;i++){const a=6.2832*i/q.n-1.5708;r.push(`<circle cx="${ox+pr*Math.cos(a)}" cy="${oy+pr*Math.sin(a)}" r="${h/2}" fill="var(--bg)" stroke="${st}" stroke-width="${sw*0.8}"/>`)}}
+ else{const x=ox-A/2,y=oy-B/2;r.push(`<rect x="${x}" y="${y}" width="${A}" height="${B}" rx="3" fill="${fill}" stroke="${st}" stroke-width="${sw}" stroke-dasharray="${da}"/>`);if(d)r.push(`<circle cx="${ox}" cy="${oy}" r="${d/2}" fill="var(--bg)" stroke="${st}" stroke-width="${sw}"/>`);
+  for(let i=0;i<q.n;i++){const row=i%2,col=Math.floor(i/2),cols=Math.ceil(q.n/2);const hx=x+A*(col+0.5)/cols*0.84+A*0.08,hy=row?y+B*0.8:y+B*0.2;r.push(`<circle cx="${hx}" cy="${hy}" r="${h/2}" fill="var(--bg)" stroke="${st}" stroke-width="${sw*0.8}"/>`)}}
+ return r.join('')}
+let S0={};const svg=$('svg');
+function draw(){const W=svg.clientWidth,H=svg.clientHeight;if(!W)return;const{par}=S0;if(!par)return;
+ const ext=q=>q.fam==='SH'?[q.C,q.A]:q.fam==='FL'?[q.A,q.A]:[q.A,q.B];const e1=ext(p),e2=ext(par);
+ const S=Math.min((W-60)/Math.max(e1[0],e2[0]),(H-70)/Math.max(e1[1],e2[1]));const ox=W/2,oy=(H-24)/2;
+ const lbl=p.fam==='SH'?`Ø${p.A} × ${p.C}${p.d?`, bore Ø${p.d} × ${p.t}`:''}`:p.fam==='FL'?`Ø${p.A} × ${p.C}, bore Ø${p.d}, ${p.n} × Ø${p.h}`:`${p.A} × ${p.B} × ${p.C}${p.d?`, seat Ø${p.d}`:''}, ${p.n} × Ø${p.h}`;
+ svg.innerHTML=(par.fam===p.fam?shape(par,'p',S,ox,oy):'')+shape(p,'n',S,ox,oy)+`<text x="12" y="22" font-size="13" fill="var(--mut)" font-family="Inter">${esc(FAM[p.fam].n.toLowerCase())} · ${esc(lbl)} mm</text>`}
+const ro=new ResizeObserver(draw);ro.observe(svg);
+// core
+function run(){
+ const ranked=CAT.map(c=>({c,s:sim(p,c)})).sort((a,b)=>b.s-a.s);
+ const par=parOv?byM(parOv):ranked[0].c,ps=sim(p,par);
+ const dup=ranked.filter(x=>x.s>=0.985&&same(p,x.c)),twin=!dup.length&&ps>=0.985;
+ const comps=ranked.filter(x=>x.c.fam===p.fam).slice(0,5);
+ const wsum=comps.reduce((a,x)=>a+x.s,0);
+ const sD=[...comps].sort((a,b)=>a.c.D-b.c.D);let acc=0,Dm=sD[0].c.D;for(const x of sD){acc+=x.s;if(acc>=wsum/2){Dm=x.c.D;break}}
+ const cvm=+(comps.reduce((a,x)=>a+x.s*x.c.cv,0)/wsum).toFixed(2);const Dmin=sD[0].c.D,Dmax=sD[sD.length-1].c.D,spread=Dmax/Math.max(1,Dmin);
+ // decisions
+ const ti=TOLS.indexOf(p.tol),ld=p.d?p.t/p.d:0;const D0={};
+ if(dup.length)D0.dup={q:`Likely duplicate of ${dup[0].c.matnr}. Create a new number at all?`,why:`Geometry ${f(dup[0].s*100,1)}% identical and same material, tolerance, finish and heat treatment.`,o:[`Reuse ${dup[0].c.matnr}, no new number`,'Create anyway (engineering to justify)']};
+ if(ps<0.7)D0.low={q:'No reliable parent. Use the derived values as a starting point?',why:`Best match only ${f(ps*100)}% similar; derivations are extrapolations.`,o:['Use as starting point, review each','Route to full manual creation']};
+ if(p.mat!==par.mat){const sups=[...new Set(CAT.filter(c=>c.mat===p.mat).map(c=>c.sup))];D0.sup={q:`Raw material changes ${MATS[par.mat].name} → ${MATS[p.mat].name}. Which supplier?`,why:`Parent supplier ${par.sup} does not deliver this grade. Options are suppliers already used for ${MATS[p.mat].name} in the catalogue.`,o:[...sups.slice(0,2),'New supplier, trigger sourcing']}}
+ const capable=p.d>0?CAT.some(c=>c.mat===p.mat&&TOLS.indexOf(c.tol)>=ti&&c.d>0&&c.t/c.d>=ld*0.7):true;
+ if(!capable&&ti>=2)D0.cap={q:`${p.tol} at bore depth ${f(ld,1)}×Ø in ${MATS[p.mat].name} has never been made here. Release routing?`,why:'No catalogue part combines this material, tolerance and depth ratio, so process capability is unproven.',o:['Release with honing + 100% CMM','Request process trial first']};
+ if(p.ht&&!par.ht)D0.ht={q:'Heat treatment added. Which specification?',why:'Parent is not heat treated; hardness spec cannot be derived.',o:['Q&T 28–34 HRC (as 42CrMo4 parts)','Engineering to specify']};
+ if(spread>6)D0.dem={q:'Comparable parts disagree on demand. Which annual demand do we plan with?',why:`Comparables range ${f(Dmin)}–${f(Dmax)} pcs/yr (×${f(spread,1)}); a median would hide that.`,o:[`Similarity-weighted median, ${f(Dm)} pcs`,`Conservative low, ${f(Dmin)} pcs`,'Planner sets demand']};
+ for(const k in dec)if(!D0[k])delete dec[k];
+ const reuse=dec.dup&&dec.dup.c===0;
+ const D=dec.dem&&dec.dem.c===1?Dmin:Dm;
+ const pl=planP(p,D,cvm),cn=pl.c,cp=cost(par,par.pl.Q),mk=par.price/cp.total;
+ const keys=[['mat','Material'],['mach','Turning / milling'],['bore','Bore (mat × tol × depth)'],['holes','Holes'],['setup','Setup per piece'],['insp','Inspection'],['ht','Heat treatment']];
+ const deltas=keys.map(([k,l])=>({k,l,v:(cn[k]-cp[k])*mk}));
+ const price=Math.max(0.5,par.price+deltas.reduce((a,x)=>a+x.v,0));
+ const naive=par.price+(cn.kg-cp.kg)*MATS[p.mat].eur*1.32+(p.n-par.n)*1.2+(p.d-par.d)*0.15+(ti-TOLS.indexOf(par.tol))*2.5;
+ if(Math.abs(price-par.price)/par.price>0.35)D0.pr={q:`Price moves ${f((price/par.price-1)*100)}% from parent. Release the derived price?`,why:'Large deltas are where the model is least anchored to the parent price.',o:[`Release ${eur(price)}`,'Send to costing for review']};
+ // master rows
+ const M=MATS[p.mat],PM=MATS[par.mat],ms=p.mat===par.mat,nm=reuse?par.matnr:String(MN);
+ const rows=[];const r=(tb,fl,l,v,pv,g,w)=>rows.push({tb,fl,l,v,pv,g,w});
+ r('MARA','MATNR','Material number',nm,par.matnr,'derive',reuse?'Duplicate: reuse the existing number':'Next free number, internal range 4001xx');
+ r('MAKT','MAKTX','Description',reuse?par.maktx:desc(p),par.maktx,'derive','Generated from family, envelope, bore, holes, material and tolerance by naming rule');
+ r('MARA','MTART','Material type','HALB','HALB','carry','Same family and stage as parent');
+ r('MARA','MEINS','Base unit','ST','ST','carry','Unchanged');
+ r('MARC','WERKS','Plant','1000','1000','carry','Unchanged');
+ r('MARA','SPART','Division','10','10','carry','Unchanged');
+ r('MARC','PRCTR','Profit center',FAM[p.fam].pc,FAM[par.fam].pc,p.fam===par.fam?'carry':'derive',p.fam===par.fam?'Same product family':'Mapped from family');
+ r('CLASS','KLART 001','Classification',FAM[p.fam].cls,FAM[par.fam].cls,p.fam===par.fam?'carry':'derive','Geometry family');
+ r('MARC','BESKZ','Procurement type','E (in-house)','E (in-house)','carry','Machined in-house like parent');
+ r('MARC','DISPO','MRP controller',FAM[p.fam].dispo,FAM[par.fam].dispo,'carry','Family controller');
+ r('MARC','EKGRP','Purchasing group','P03','P03','carry','Unchanged');
+ r('MARA','MATKL','Material group',M.mg,PM.mg,ms?'carry':'derive',ms?'Same raw material':`Mapped from ${M.name}`);
+ r('MBEW','BKLAS','Valuation class',M.bk,PM.bk,ms?'carry':'derive',ms?'Same raw material':`Mapped from ${M.name}`);
+ r('ZRAW','RAWMAT','Raw material',M.name,PM.name,ms?'carry':'derive',ms?'Unchanged':'From CAD material');
+ if(ms)r('EINA','LIFNR','Raw material supplier',par.sup,par.sup,'carry','Same grade, same supplier');else r('EINA','LIFNR','Raw material supplier',dec.sup?D0.sup.o[dec.sup.c]:'open',par.sup,'human','See decision');
+ r('MARA','GROES','Size / dimensions',p.fam==='BR'?`${p.A}x${p.B}x${p.C}`:`D${p.A}x${p.C}`,par.fam==='BR'?`${par.A}x${par.B}x${par.C}`:`D${par.A}x${par.C}`,'derive','From CAD envelope');
+ r('MARA','VOLUM','Volume cm³',f(cn.vol/1000,1),f(cp.vol/1000,1),'derive',`Envelope minus bore and holes; ×${f(cn.vol/cp.vol,2)} vs parent`);
+ r('MARA','NTGEW','Net weight kg',f(cn.kg,3),f(cp.kg,3),'derive',`ρ ${M.rho} g/cm³ × ${f(cn.vol/1000,1)} cm³; scales ×${f(cn.kg/cp.kg,2)} with volume${ms?'':' and density'}`);
+ r('MARA','BRGEW','Gross weight kg',f(cn.kg*1.02,3),f(cp.kg*1.02,3),'derive','Net + 2% packaging, rule as parent');
+ r('PLPO','VGW01','Setup time min',f(cn.setupMin),f(cp.setupMin),'derive',`${cn.setups} setups × ${40+15*ti} min (tolerance ${p.tol} adds fixturing)`);
+ r('PLPO','VGW02','Machine time min/pc',f(cn.machMin,2),f(cp.machMin,2),'derive',`Removal / MRR(${M.name}) + bore ${f(cn.bore/RATE,2)} min with depth ${f(ld,1)}×Ø and ${p.tol}`);
+ if(p.ht&&!par.ht)r('ZQM','HTSPEC','Heat-treat spec',dec.ht?D0.ht.o[dec.ht.c]:'open','—','human','See decision');
+ if(D0.cap)r('PLKO','PLNNR','Routing / inspection plan',dec.cap?D0.cap.o[dec.cap.c]:'open','Parent routing','human','See decision');
+ else r('PLKO','PLNNR','Routing / inspection plan','Copy parent routing, times above','Parent routing','derive','Same operations; times scaled');
+ rows.push(...[]);
+ const plR=[['MARC','DISMM','MRP type',pl.mrp,par.pl.mrp,pl.mrp==='VB'?`Demand ${f(D)}/yr ≥ 600 and CV ${cvm} < 0.6: reorder point`:`Demand ${f(D)}/yr or CV ${cvm}: deterministic MRP`],
+ ['MARC','DISLS','Lot sizing',pl.lot==='EX'?'EX lot-for-lot':'FX fixed lot',par.pl.lot,pl.lot==='EX'?'Low volume: lot-for-lot':'EOQ with setup cost'],
+ ['MARC','BSTFE','Fixed lot size',pl.lot==='FX'?f(pl.Q):'—',par.pl.lot==='FX'?f(par.pl.Q):'—',`√(2 × ${f(D)} × ${eur(pl.S)} ÷ ${eur(pl.H)}) rounded to 10`],
+ ['MARC','EISBE','Safety stock',f(pl.ss),f(par.pl.ss),`1.65 × σ ${f(D/12*cvm,1)}/month × √(${pl.lt}/21 LT months)`],
+ ['MARC','MINBE','Reorder point',pl.minbe?f(pl.minbe):'—',par.pl.minbe?f(par.pl.minbe):'—','Daily demand × lead time + safety stock (VB only)'],
+ ['MARC','DZEIT','In-house production days',String(pl.lt),String(par.pl.lt),`Raw ${M.lt} d + queue 4 d + run ${Math.ceil((cn.setupMin+pl.Q*cn.machMin)/450)} d${p.ht?' + heat treat 6 d':''}`]];
+ if(D0.dem)r('ZPLAN','DEMAND','Annual demand pcs',dec.dem?(dec.dem.c===2?'planner':f(D)):'open',f(par.D),'human','See decision');
+ else r('ZPLAN','DEMAND','Annual demand pcs',f(D),f(par.D),'derive',`Similarity-weighted median of ${comps.length} comparables`);
+ plR.forEach(x=>r(x[0],x[1],x[2],x[3],x[4],'derive',x[5]));
+ r('MBEW','STPRS','Standard price €',dec.pr&&dec.pr.c===1?'costing':f(price,2),f(par.price,2),D0.pr?'human':'derive',`Parent ${eur(par.price)} + Δcost × realised markup ${f(mk,2)}`);
+ r('MBEW','VPRSV','Price control','S','S','carry','Unchanged');
+ const decN=Object.keys(D0).length,okN=Object.keys(D0).filter(k=>dec[k]).length;
+ S0={ranked,par,ps,dup,twin,comps,D,cvm,pl,cn,cp,mk,deltas,price,naive,D0,rows,plR,reuse,nm,decN,okN,ld,ti,spread};
+ render()}
+function render(){const s=S0,par=s.par;
+ // key figures
+ const cnt={carry:0,derive:0,human:0};s.rows.forEach(x=>cnt[x.g]++);const humanOpen=s.decN-s.okN;
+ const v=s.dup.length?`<div class="verdict v-dup">Likely duplicate of ${esc(s.dup[0].c.matnr)}: ${esc(s.dup[0].c.maktx)}</div>`:s.twin?`<div class="verdict v-ok">Same geometry as ${esc(par.matnr)}, attribute variant (material, tolerance or finish differs)</div>`:s.ps<0.7?`<div class="verdict v-low">No reliable parent (best ${f(s.ps*100)}%). Treat as new design.</div>`:`<div class="verdict v-ok">Variant of ${esc(par.matnr)}, ${esc(par.maktx)}</div>`;
+ $('kf').innerHTML=v+`<div class="k"><div class="sm mut">Parent match</div><div class="num">${f(s.ps*100,1)}%</div><div class="sm">${esc(par.matnr)} · created ${esc(par.created)}</div></div>
+ <div class="k"><div class="sm mut">Proposed price (parent ${eur(par.price)})</div><div class="num">${s.reuse?eur(par.price):eur(s.price)}</div><div class="sm">${s.reuse?'Existing part reused':`${s.price>=par.price?'+':''}${f((s.price/par.price-1)*100,1)}% from parent`}</div></div>
+ <div class="k ${humanOpen?'hu':''}"><div class="sm mut">Fields that need a person</div><div class="num">${cnt.human+(s.D0.dup||s.D0.low?1:0)} of ${s.rows.length}</div><div class="sm">${cnt.carry} carried · ${cnt.derive} derived${humanOpen?` · ${humanOpen} decision${humanOpen>1?'s':''} open`:' · ready to release'}</div></div>`;
+ draw();
+ // candidates
+ $('parH').textContent=s.dup.length?`Stop: ${s.dup[0].c.matnr} already exists`:`Closest parent: ${par.matnr} at ${f(s.ps*100,1)}% geometric similarity`;
+ $('candT').innerHTML='<thead><tr><th>Material</th><th>Description</th><th>Material grade</th><th>Tol.</th><th class="r">Price</th><th style="width:28%">Geometric similarity</th></tr></thead><tbody>'+s.ranked.slice(0,7).map(x=>`<tr class="pick ${x.c===par?'sel':''}" data-m="${x.c.matnr}"><td>${esc(x.c.matnr)}${x.c===par?' <span class="tag t-derive">parent</span>':''}${x.s>=0.985&&same(p,x.c)?' <span class="tag t-human">duplicate</span>':''}</td><td>${esc(x.c.maktx)}</td><td>${esc(MATS[x.c.mat].name)}</td><td>${x.c.tol}</td><td class="r">${eur(x.c.price)}</td><td><div style="display:flex;gap:8px;align-items:center"><div class="bar" style="flex:1"><i style="width:${x.s*100}%"></i></div><span class="r" style="width:52px;text-align:right">${f(x.s*100,1)}%</span></div></td></tr>`).join('')+'</tbody>';
+ // master
+ $('masH').textContent=s.decN?`${s.decN} decision${s.decN>1?'s':''} for a person; everything else is proposed`:'Nothing needs a person: every field carried or derived';
+ $('cols').innerHTML=`<div class="col"><div class="num">${cnt.carry}</div><b>Carried over</b><div class="sm mut">Identical to parent, no one touches them</div></div><div class="col"><div class="num" style="color:var(--co2)">${cnt.derive}</div><b>Derived</b><div class="sm mut">Scaled with geometry, material or demand, reasoning shown</div></div><div class="col h"><div class="num">${s.decN}</div><b>Needs a person</b><div class="sm mut">Only these reach a desk</div></div>`;
+ $('decs').innerHTML=Object.entries(s.D0).map(([k,d])=>`<div class="dec ${dec[k]?'done':''}"><b>${esc(d.q)}</b><div class="why">${esc(d.why)}</div><div class="opts">${d.o.map((o,i)=>`<button type="button" data-d="${k}" data-c="${i}" class="${dec[k]&&dec[k].c===i?'on':''}">${esc(o)}</button>`).join('')}</div></div>`).join('');
+ $('gtabs').innerHTML=[['all','All fields'],['carry','Carried'],['derive','Derived'],['human','Needs a person']].map(([k,l])=>`<button type="button" data-g="${k}" class="${gtab===k?'on':''}">${l}</button>`).join('');
+ const lab={carry:'carried',derive:'derived',human:'needs you'};
+ $('masT').innerHTML='<thead><tr><th>SAP field</th><th>Attribute</th><th>Proposed</th><th>Parent</th><th>Group</th><th>Reasoning</th></tr></thead><tbody>'+s.rows.filter(x=>gtab==='all'||x.g===gtab).map(x=>`<tr><td><code>${esc(x.tb)}-${esc(x.fl)}</code></td><td>${esc(x.l)}</td><td><b>${esc(x.v)}</b></td><td class="mut">${esc(x.pv)}</td><td><span class="tag t-${x.g}">${lab[x.g]}</span></td><td class="why">${esc(x.w)}</td></tr>`).join('')+'</tbody>';
+ // planning
+ $('plH').textContent=`Plan as ${s.pl.mrp==='VB'?'reorder point':'MRP'}, ${s.pl.lot==='FX'?'lots of '+f(s.pl.Q):'lot-for-lot'}, ${s.pl.lt} days lead time`;
+ $('compT').innerHTML='<thead><tr><th>Part</th><th class="r">Sim.</th><th class="r">Demand/yr</th><th class="r">CV</th><th class="r">Lot</th><th class="r">LT d</th></tr></thead><tbody>'+s.comps.map(x=>`<tr><td>${esc(x.c.matnr)}<div class="sm mut">${esc(x.c.maktx)}</div></td><td class="r">${f(x.s*100)}%</td><td class="r">${f(x.c.D)}</td><td class="r">${x.c.cv}</td><td class="r">${x.c.pl.lot==='FX'?f(x.c.pl.Q):'EX'}</td><td class="r">${x.c.pl.lt}</td></tr>`).join('')+`</tbody>`;
+ $('plT').innerHTML='<thead><tr><th>Field</th><th>Proposed</th><th>Parent</th><th>Reasoning</th></tr></thead><tbody>'+[['ZPLAN','DEMAND','Annual demand',f(s.D),f(par.D),s.D0.dem?`Comparables disagree ×${f(s.spread,1)}: a person decides`:`Similarity-weighted median, CV ${s.cvm}`],...s.plR].map(x=>`<tr><td><code>${x[1]}</code><div class="sm">${esc(x[2])}</div></td><td><b>${esc(x[3])}</b></td><td class="mut">${esc(x[4])}</td><td class="why">${esc(x[5])}</td></tr>`).join('')+'</tbody>';
+ // price waterfall
+ $('prH').textContent=`${eur(s.price)}: parent ${eur(par.price)} ${s.price>=par.price?'+':'−'} ${eur(Math.abs(s.price-par.price))} delta`;
+ const items=[{l:'Parent price',a:0,b:par.price,base:1},...s.deltas.filter(x=>Math.abs(x.v)>=0.005)];let run=par.price;const pts=[];
+ items.forEach((x,i)=>{if(i===0){pts.push({l:x.l,a:0,b:x.b,v:x.b,k:'base'})}else{pts.push({l:x.l,a:run,b:run+x.v,v:x.v,k:x.v>=0?'up':'dn'});run+=x.v}});pts.push({l:'Variant price',a:0,b:s.price,v:s.price,k:'base'});
+ const mx=Math.max(...pts.map(x=>Math.max(x.a,x.b)))*1.05;
+ $('wf').innerHTML=pts.map(x=>{const lo=Math.min(x.a,x.b),w=Math.max(0.4,Math.abs(x.b-x.a)/mx*100);const col=x.k==='base'?'var(--ink)':x.k==='up'?'var(--hu)':'var(--ok)';return `<div class="row"><span>${esc(x.l)}</span><div class="trk"><i style="left:${lo/mx*100}%;width:${w}%;background:${col}"></i></div><span class="r">${x.k==='base'?eur(x.v):(x.v>=0?'+':'')+eur(x.v)}</span></div>`}).join('');
+ const err=(s.naive/s.price-1)*100;
+ $('naive').innerHTML=`<div class="card"><b>Flat per-feature rates would say ${eur(s.naive)}</b><div class="sm">That is ${f(Math.abs(err),1)}% ${err<0?'below':'above'} the interaction model. Flat rates price a bore the same in aluminium at IT11 and deep in steel at IT6, so they fail exactly on the expensive parts.</div></div>`;
+ const hm=['<div></div>',...TOLS.map(t=>`<div class="mut"><b>${t}</b></div>`)];const vals=MK.map(m=>TOLS.map((t,ti)=>drill(p.d||10,p.t||(p.d||10)*2,m,ti)*RATE));const hmx=Math.max(...vals.flat()),hmn=Math.min(...vals.flat());
+ MK.forEach((m,mi)=>{hm.push(`<div style="text-align:left">${esc(MATS[m].name.split(' ')[0])}</div>`);TOLS.forEach((t,ti)=>{const v=vals[mi][ti],a=(v-hmn)/(hmx-hmn||1);hm.push(`<div class="${m===p.mat&&t===p.tol?'cur':''}" style="background:color-mix(in srgb,var(--co2) ${Math.round(8+a*80)}%,var(--bg));color:${a>0.55?'#fff':'inherit'}">${eur(v)}</div>`)})});
+ $('hm').innerHTML=hm.join('')+`<div style="grid-column:1/-1;text-align:left" class="sm mut">Bore Ø${p.d||10} × ${f(p.t||(p.d||10)*2)} mm (${f(s.ld||2,1)}×Ø). Spread ×${f(hmx/hmn,1)} from cheapest to dearest.</div>`;
+ // SAP
+ const open=s.decN-s.okN;$('relB').disabled=open>0;
+ $('relS').innerHTML=released?`<span style="color:var(--ok)"><b>Released</b> as ${esc(released)}, ready for upload to SAP.</span>`:open?`<span style="color:var(--hu)">${open} decision${open>1?'s':''} open above before release.</span>`:'All decisions made. Release to create the upload payload.';
+ out()}
+function payload(){const s=S0,seg={};s.rows.forEach(x=>{(seg[x.tb]=seg[x.tb]||{})[x.fl]=x.v});
+ return{proposal_id:released||'DRAFT',status:released?'RELEASED_FOR_UPLOAD':'DRAFT',action:s.reuse?'REUSE_EXISTING':'CREATE',parent:{matnr:s.par.matnr,geometric_similarity:+s.ps.toFixed(4)},
+  segments:seg,price_derivation:{parent_price:s.par.price,realised_markup:+s.mk.toFixed(3),deltas:Object.fromEntries(s.deltas.map(x=>[x.k,+x.v.toFixed(2)])),proposed:+s.price.toFixed(2)},
+  decisions:Object.entries(s.D0).map(([k,d])=>({id:k,question:d.q,answer:dec[k]?d.o[dec[k].c]:null})),
+  derivation_log:s.rows.map(x=>({field:`${x.tb}-${x.fl}`,value:x.v,group:x.g,reason:x.w}))}}
+function out(){const pl=payload();if(outFmt==='json'){$('out').textContent=JSON.stringify(pl,null,2)}else{const q=v=>'"'+String(v).replace(/"/g,'""')+'"';$('out').textContent=['table,field,attribute,proposed_value,parent_value,group,reasoning',...S0.rows.map(x=>[x.tb,x.fl,x.l,x.v,x.pv,x.g,x.w].map(q).join(','))].join('\n')}}
+document.addEventListener('click',e=>{const b=e.target.closest('button,tr.pick');if(!b)return;
+ if(b.dataset.d){dec[b.dataset.d]={c:+b.dataset.c};released=null;run()}
+ else if(b.dataset.g){gtab=b.dataset.g;render()}
+ else if(b.dataset.m){parOv=b.dataset.m;dec={};released=null;run()}
+ else if(b.dataset.x){outFmt=b.dataset.x;document.querySelectorAll('[data-x]').forEach(x=>x.classList.toggle('on',x===b));out()}
+ else if(b.id==='relB'){released='VP-'+new Date().toISOString().slice(2,10).replace(/-/g,'')+'-'+String(Math.floor(Math.random()*9000+1000));render()}
+ else if(b.id==='cpB'){navigator.clipboard.writeText($('out').textContent).then(()=>{$('cpS').textContent='Copied'},()=>{$('cpS').textContent='Copy blocked: select the text below'})}});
+function roi(){const v=id=>Math.max(0,+$(id).value||0);const yr=v('r_n')*250,dups=Math.round(yr*v('r_dup')/100),hrs=Math.round((yr-dups)*v('r_min')/60),lab=hrs*v('r_rate'),dc=dups*v('r_dupc');
+ $('roiH').textContent=`About ${eur(lab+dc).replace('.00','')} a year back, before working-capital effects`;
+ $('roiK').innerHTML=`<div class="k hu"><div class="sm mut">Duplicate numbers prevented per year</div><div class="num">${f(dups)}</div><div class="sm">${eur(dc)} of maintenance, stock and purchasing avoided</div></div><div class="k"><div class="sm mut">Master data and quoting hours saved</div><div class="num">${f(hrs)} h</div><div class="sm">${eur(lab)} direct labour</div></div><div class="k"><div class="sm mut">Quote turnaround</div><div class="num">${f(v('r_q'),1)} d → minutes</div><div class="sm">Price = parent + delta, computed at request time</div></div>`}
+$('roiF').addEventListener('input',roi);roi();
+toForm();run();
+}
+</script></body></html>
