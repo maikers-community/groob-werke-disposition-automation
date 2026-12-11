@@ -45,7 +45,7 @@ All parts, prices and suppliers are made up, and nothing is sent to a real SAP s
 ### Found a problem?
 [Open an issue](https://github.com/maikers-community/groob-werke-disposition-automation/issues/new) and say which example or values you used, what you expected and what happened. A screenshot helps. You need a GitHub account for this.
 
-Developers can also run the Python version, see [Run it](#run-it).
+Want to run the Python version? Follow the step-by-step guide in [Run it](#run-it).
 
 ## The problem
 A manufacturer releases about 1,000 new part numbers a day, and almost all of them are variants of parts that already exist. The ERP treats each one as a blank slate. Text search can't see geometry, so duplicates get created, parent lineage is lost, and master data, planning parameters and prices are re-derived by hand every time, by different people, with different results.
@@ -73,15 +73,84 @@ It works on a phone too:
 <img src="docs/screenshot-phone.png" alt="VariantPilot on a phone" width="320">
 
 ## Run it
-```bash
-# One-click web demo, no install: open in any browser
-open web_demo.html
 
-# Python engine + Streamlit app
-pip install -r requirements.txt
-python demo_cli.py        # duplicate, enlarged bore + IT7, material swap
-streamlit run app.py      # interactive UI + ROI calculator
+There are two ways to run VariantPilot. Use the web demo to try it; use the Python version to see or change the code.
+
+| | Web demo | Python version |
+|---|---|---|
+| What it is | The full demo in one file | A simpler version of the same idea in Python, with a Streamlit app and a command-line demo. It has its own made-up parts, so numbers and prices differ from the web demo |
+| You need | A web browser | Python 3.9 or newer |
+| Install | Nothing | Two packages, usually a few minutes |
+
+### Option 1: Web demo (no install)
+1. Click the green **Code** button at the top of this page, then **Download ZIP**, and unzip it.
+2. Double-click `web_demo.html`. It opens in your default browser and works offline.
+
+Steps for testing it are in [How to test it](#how-to-test-it).
+
+### Option 2: Python version
+
+**1. Check that Python is installed.** Open a terminal (Mac: the Terminal app; Windows: PowerShell) and run:
+
+```bash
+python3 --version     # Mac and Linux
+python --version      # Windows
 ```
+
+You need 3.9 or newer. If the command isn't found, install Python from [python.org/downloads](https://www.python.org/downloads/). On Windows, tick **Add python.exe to PATH** in the installer.
+
+**2. Get the code.** Either download the ZIP as in Option 1, or clone it:
+
+```bash
+git clone https://github.com/maikers-community/groob-werke-disposition-automation.git
+```
+
+Then move into the folder (use the unzipped folder's name if you downloaded the ZIP):
+
+```bash
+cd groob-werke-disposition-automation
+```
+
+**3. Create a virtual environment and install the packages.** This keeps them separate from the rest of your computer.
+
+Mac and Linux:
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+```
+
+Windows (PowerShell):
+```powershell
+python -m venv .venv
+.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+```
+
+Your prompt now starts with `(.venv)`. When you open a new terminal later, move into the folder and run only the `activate` line again before step 4.
+
+**4a. Start the interactive app.**
+
+```bash
+streamlit run app.py
+```
+
+The first time, Streamlit may ask for your email address. Leave it empty and press **Enter**; the app doesn't start until you do.
+
+Your browser opens at http://localhost:8501. If it doesn't, open the **Local URL** shown in the terminal. Pick an example in the sidebar or move the sliders. For a variant, the tabs show the parent match, the three-bucket master record, planning, price and the SAP payload. A duplicate or a completely new design shows a message instead. The business impact calculator is at the bottom. To stop the app, press **Ctrl+C** in the terminal.
+
+**4b. Or run the command-line demo.**
+
+```bash
+python demo_cli.py
+```
+
+It runs three scripted parts and prints the full result for each as JSON: a duplicate that gets blocked, a larger bore with a tighter tolerance, and a material swap to stainless.
+
+**Troubleshooting**
+- `pip` or `streamlit` not found: the virtual environment isn't active. Run the `activate` line from step 3 again.
+- On Windows, `Activate.ps1` is blocked: run `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` once, then try again.
+- The app isn't at port 8501: if that port is busy, Streamlit uses the next free one, such as 8502. Open the **Local URL** shown in the terminal.
 
 ## Files
 | File | What it is |
