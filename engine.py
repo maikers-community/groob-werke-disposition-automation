@@ -181,8 +181,9 @@ def _planning(part: Dict[str, Any], demand: float, cv: float, proc: str) -> Dict
 # LINEAGE SEARCH & PARENT MATCHER (geometry only)
 # ---------------------------------------------------------
 def _features(p: Dict[str, Any]) -> List[float]:
-    big = max(p["length_mm"], p["width_mm"])
-    return [math.log(p["length_mm"]), math.log(p["width_mm"]), math.log(p["height_mm"]),
+    # Longest side first, so a part entered as 80 x 120 matches the same part stored as 120 x 80.
+    big, small = max(p["length_mm"], p["width_mm"]), min(p["length_mm"], p["width_mm"])
+    return [math.log(big), math.log(small), math.log(p["height_mm"]),
             p["bore_diameter_mm"] / big, min(p["bore_depth_mm"], p["height_mm"]) / p["height_mm"]]
 
 

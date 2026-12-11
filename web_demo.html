@@ -265,7 +265,7 @@ for(const fam in BASES)BASES[fam].forEach((b,bi)=>{const baseD=Math.exp(4+R()*3)
   CAT.push({...p,matnr:String(MN++),maktx:desc(p),D,cv,pl,price:+(pl.c.total*1.32*(0.92+R()*0.18)).toFixed(2),sup:MATS[p.mat].sup[Math.floor(R()*MATS[p.mat].sup.length)],
    created:`20${18+Math.floor(R()*8)}-${String(1+Math.floor(R()*12)).padStart(2,'0')}`})}});
 // similarity
-const fv=p=>{const m=Math.max(p.A,p.B);return[Math.log(p.A),Math.log(p.B),Math.log(p.C),p.d/m,p.d?p.t/p.C:0,p.n/6,p.h/15]};
+const fv=p=>{const m=Math.max(p.A,p.B);return[Math.log(m),Math.log(Math.min(p.A,p.B)),Math.log(p.C),p.d/m,p.d?p.t/p.C:0,p.n/6,p.h/15]};
 const W=[3,2,3,3,1.2,1.2,1];
 function sim(a,b){const x=fv(a),y=fv(b);let s=0;for(let i=0;i<7;i++)s+=W[i]*(x[i]-y[i])**2;return Math.exp(-0.7*(Math.sqrt(s)+(a.fam!==b.fam?3:0)))}
 const same=(a,b)=>a.mat===b.mat&&a.tol===b.tol&&a.ra===b.ra&&a.ht===b.ht;
@@ -300,11 +300,15 @@ function check(q){const L=FAM[q.fam].L;
  if(q.d>0&&q.fam!=='FL'&&q.t>q.C)return['t',`${L.t} can't be more than the ${low(L.C)} (${q.C} mm).`];
  if(q.n>0&&q.fam==='FL'&&q.d+2*q.h>=q.A)return['h','The bolt holes don\'t fit between the bore and the rim.'];
  if(q.n>0&&q.fam!=='FL'&&q.h>=side)return['h',`Hole Ø must be smaller than the ${sn} (${side} mm).`];
+ const ov='The holes overlap. Use fewer or smaller ones.';
+ if(q.n>1&&q.fam==='FL'&&(q.A+q.d)/2*Math.sin(Math.PI/q.n)<=q.h)return['n',ov];
+ if(q.n>0&&q.fam==='SH'&&q.C/(q.n+1)<=q.h)return['n',ov];
+ if(q.n>1&&q.fam==='BR'&&(q.A*.84/Math.ceil(q.n/2)<=q.h||q.B*.6<=q.h))return['n',ov];
  if(!(geo(norm({...q})).vol>0))return['n','The bore and holes remove all the material. Use fewer or smaller ones.'];
  return null}
 function edit(){bad=check(raw);document.querySelectorAll('#dims input').forEach(i=>{const on=!!bad&&bad[0]===i.dataset.k;i.setAttribute('aria-invalid',on);on?i.setAttribute('aria-describedby','err'):i.removeAttribute('aria-describedby')});
  $('err').hidden=!bad;$('err').textContent=bad?bad[1]+' The results still show the last valid part.':'';$('sheet').classList.toggle('stale',!!bad);
- if(bad)action();else{p=norm({...raw});run()}}
+ if(!bad)p=norm({...raw});run()}
 $('presets').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;cur=+b.dataset.i;raw=PRE[cur][1]();parOv=null;dec={};released=null;full=false;gtab='all';toForm();edit()});
 for(const id of['f','roiF'])$(id).addEventListener('submit',e=>e.preventDefault());
 $('f').addEventListener('input',e=>{const t=e.target;cur=-1;released=null;dec={};
@@ -332,7 +336,7 @@ const tip=(x,y,dx,dy)=>`<path d="M${x} ${y}l${dx*8-dy*3} ${dy*8-dx*3}l${dy*6} ${
 function hdim(x1,x2,y,from,s){const k=x2-x1<26;return ln(x1,from,x1,y+(y>from?5:-5),.6)+ln(x2,from,x2,y+(y>from?5:-5),.6)+(k?ln(x1-16,y,x2+16,y)+tip(x1,y,-1,0)+tip(x2,y,1,0)+txt((x1+x2)/2,y+(y>from?17:-8),s):ln(x1,y,x2,y)+tip(x1,y,1,0)+tip(x2,y,-1,0)+txt((x1+x2)/2,y+(y>from?17:-6),s))}
 function vdim(y1,y2,x,from,s){const k=y2-y1<26,m=(y1+y2)/2;return ln(from,y1,x-5,y1,.6)+ln(from,y2,x-5,y2,.6)+(k?ln(x,y1-16,x,y2+16)+tip(x,y1,0,-1)+tip(x,y2,0,1):ln(x,y1,x,y2)+tip(x,y1,0,1)+tip(x,y2,0,-1))+txt(x-6,m,s,'middle',`transform="rotate(-90 ${x-6} ${m})"`)}
 let S0={};const svg=$('svg');
-function draw(){const W=svg.clientWidth,H=svg.clientHeight,par=S0.par;if(!W||!par)return;
+function draw(){const W=svg.clientWidth,H=svg.clientHeight;if(!W||!S0.par)return;const par=facing(S0.par);
  const g=par.fam===p.fam,all=g?[p,par]:[p],mx=k=>Math.max(...all.map(q=>q[k]));const L=78,Rm=26,T=66,Bm=44;let out='',S,o;
  if(p.fam==='SH'){S=Math.min((W-L-Rm)/mx('C'),(H-T-Bm-(p.n?18:0))/mx('A'));o={x:L+(W-L-Rm-mx('C')*S)/2,y:T+(H-T-Bm-(p.n?18:0))/2};
   if(g)out+=body(par,0,S,o);out+=body(p,1,S,o);
@@ -425,7 +429,9 @@ function run(){
 const pct=(a,b)=>{const x=(a/b-1)*100;return Math.abs(x)<.05?'same as parent':`${f(Math.abs(x),1)}% ${x>0?'above':'below'} parent`};
 const GN={carry:'Carried',derive:'Derived',human:'Needs you'};
 function setTable(el,head,rows){el.innerHTML='<thead><tr>'+head.map(h=>`<th${h[1]?' class="r"':''}${h[2]?` style="width:${h[2]}"`:''}>${h[0]}</th>`).join('')+'</tr></thead><tbody>'+rows.map(([c,tds])=>`<tr class="${c}">`+tds.map((t,i)=>`<td data-l="${head[i][0].replace(/<[^>]+>/g,'')}" class="${head[i][1]?'r ':''}${head[i][3]||''}">${t}</td>`).join('')+'</tr>').join('')+'</tbody>'}
-function changes(par){if(p.fam!==par.fam)return[['Family',FAM[par.fam].n.toLowerCase(),FAM[p.fam].n.toLowerCase()]];
+// turn the parent the same way round as the new part before comparing or drawing
+const facing=q=>p.fam==='BR'&&q.fam==='BR'&&(p.A<p.B)!==(q.A<q.B)?{...q,A:q.B,B:q.A}:q;
+function changes(par){par=facing(par);if(p.fam!==par.fam)return[['Family',FAM[par.fam].n.toLowerCase(),FAM[p.fam].n.toLowerCase()]];
  const L=FAM[p.fam].L,c=[];for(const k of DK)if(L[k]&&Math.abs(p[k]-par[k])>1e-9){const d=p[k]-par[k];c.push([L[k],nn(par[k]),nn(p[k]),`${d>0?'+':'−'}${nn(Math.abs(d))}${k==='n'?'':' mm'}`])}
  if(p.mat!==par.mat)c.push(['Material',MATS[par.mat].name,MATS[p.mat].name]);if(p.tol!==par.tol)c.push(['Bore tolerance',par.tol,p.tol]);
  if(p.ra!==par.ra)c.push(['Finish Ra',par.ra,p.ra]);if(p.ht!==par.ht)c.push(['Heat treatment',par.ht?'Q&T':'None',p.ht?'Q&T':'None']);return c}
@@ -433,19 +439,19 @@ function action(){const s=S0,open=s.decN-s.okN,a=$('actS'),b=$('actB');$('actP')
  a.className='st '+(bad||open?'hu':released?'ok':'');
  a.textContent=bad?'Check the part values':open?`${open} decision${open>1?'s':''} open`:released?(s.reuse?'Reuse confirmed':'Released'):'Ready to release';
  b.textContent=bad?'Fix part values':open?'Next decision':released?'View proposal':s.relL;
- const rec=$('stRec');rec.className=open?'todo':'done';rec.setAttribute('aria-label',open?`Record, ${open} decisions open`:'Record, complete');$('stRel').className=released?'done':'';
+ const rec=$('stRec');rec.className=open?'todo':'done';rec.setAttribute('aria-label',open?`Record, ${open} decision${open>1?'s':''} open`:'Record, complete');$('stRel').className=released?'done':'';
  const rb=$('relB');if(rb)rb.disabled=open>0||!!bad}
 function render(){const s=S0,par=s.par,open=s.decN-s.okN;
  const cnt={carry:0,derive:0,human:0};s.rows.forEach(x=>cnt[x.g]++);
  const v=$('verdict');v.className='verdict'+(s.dup.length&&!s.reuse?' v-dup':!s.dup.length&&!s.twin&&s.ps<.7?' v-low':'');
- v.textContent=s.reuse?`Reuse ${par.matnr}. No new number needed.`:s.dup.length?`Likely duplicate: ${s.dup[0].c.matnr} already has this shape, material and tolerance`:s.twin?`Same shape as ${par.matnr}, different specification`:s.ps<.7?`No reliable parent. The closest part matches only ${f(s.ps*100)}%.`:`Variant of ${par.matnr}`;
+ v.textContent=s.reuse?`Reuse ${par.matnr}. No new number needed.`:s.dup.length?(changes(s.dup[0].c).length?`Likely duplicate: ${s.dup[0].c.matnr} is almost identical`:`Likely duplicate: ${s.dup[0].c.matnr} already has this shape, material and tolerance`):s.twin?`Same shape as ${par.matnr}, different specification`:s.ps<.7?`No reliable parent. The closest part matches only ${f(s.ps*100)}%.`:`Variant of ${par.matnr}`;
  const ch=changes(par);
  $('rev').innerHTML=`<h3>Changes from ${esc(par.matnr)}</h3>`+(ch.length?'<dl>'+ch.map(c=>`<div><dt>${esc(c[0])}</dt><dd><s>${esc(c[1])}</s> ${esc(c[2])}${c[3]?` <em>${esc(c[3])}</em>`:''}</dd></div>`).join('')+'</dl>':'<p class="sm mut">None. Every value matches the parent.</p>');
  const row=k=>s.rows.find(x=>x.fl===k).v;
  $('tb').innerHTML=[[s.reuse?'Existing number':'Proposed number',esc(s.nm)],['Description',esc(row('MAKTX'))],['Material',esc(MATS[p.mat].name)],['Net weight',esc(row('NTGEW'))+' kg'],
   ['Match',f(s.ps*100,1)+'%',1],['Parent',`${esc(par.matnr)}<small>${esc(par.maktx)}</small>`],['Lead time',`${s.pl.lt} days`,1],['Price',`${eur(s.price)}<small>${pct(s.price,par.price)}</small>`,1]].map(x=>`<div><dt>${x[0]}</dt><dd${x[2]?' class="num"':''}>${x[1]}</dd></div>`).join('');
  draw();
- $('parH').textContent=s.dup.length?`${s.dup[0].c.matnr} already exists`:`Closest parent: ${s.ranked[0].c.matnr}, ${f(s.ranked[0].s*100,1)}% match`;
+ $('parH').textContent=s.dup.length?`${s.dup[0].c.matnr} already ${changes(s.dup[0].c).length?'covers almost the same part':'exists'}`:`Closest parent: ${s.ranked[0].c.matnr}, ${f(s.ranked[0].s*100,1)}% match`;
  setTable($('candT'),[['Number',0,0,'t'],['Description'],['Material'],['Tolerance'],['Price',1],['Match',0,'24%'],['<span class="mut">Parent</span>']],s.ranked.slice(0,7).map(x=>[x.c===par?'sel':'',[
   `${esc(x.c.matnr)}${x.s>=.985&&same(p,x.c)?' <span class="tag t-human">Duplicate</span>':''}`,esc(x.c.maktx),esc(MATS[x.c.mat].name),x.c.tol,eur(x.c.price),
   `<div class="simc"><div class="bar"><i style="width:${x.s*100}%"></i></div><span>${f(x.s*100,1)}%</span></div>`,x.c===par?'<span class="tag t-derive">Current parent</span>':`<button type="button" data-m="${x.c.matnr}" aria-label="Use ${x.c.matnr} as parent">Use as parent</button>`]]));
@@ -475,7 +481,7 @@ function render(){const s=S0,par=s.par,open=s.decN-s.okN;
  // release
  s.relL=s.reuse?'Confirm reuse':'Release proposal';
  $('relBox').innerHTML=released?`<div class="conf" id="conf" tabindex="-1"><div class="sm">${s.reuse?`Reuse of ${esc(par.matnr)} confirmed`:'Released, ready for upload to SAP'}</div><div class="num">${esc(released)}</div><div class="sm">${s.reuse?`No new number was created. ${esc(par.matnr)} stays at ${eur(s.price)}.`:`${esc(s.nm)}, ${esc(row('MAKTX'))}, ${dec.pr&&dec.pr.c===1?'price with costing for review':eur(s.price)}`}</div><div class="rel"><button type="button" class="pri" data-dl="json">Download JSON</button><button type="button" data-dl="csv">Download CSV</button></div></div>`
-  :`<div class="rel"><button type="button" class="pri" id="relB">${s.relL}</button><span class="sm" ${open?'style="color:var(--hu)"':''}>${open?`${open} decision${open>1?'s':''} still open. <a href="#s-master" style="color:inherit">Go to decisions</a>`:'All decisions are made.'}</span></div>`;
+  :`<div class="rel"><button type="button" class="pri" id="relB">${s.relL}</button><span class="sm" ${bad||open?'style="color:var(--hu)"':''}>${bad?'Fix the part values first.':open?`${open} decision${open>1?'s':''} still open. <a href="#s-master" style="color:inherit">Go to decisions</a>`:'All decisions are made.'}</span></div>`;
  action();out()}
 function payload(){const s=S0,seg={};s.rows.forEach(x=>{(seg[x.tb]=seg[x.tb]||{})[x.fl]=x.v});
  return{proposal_id:released||'DRAFT',status:released?'RELEASED_FOR_UPLOAD':'DRAFT',action:s.reuse?'REUSE_EXISTING':dec.low&&dec.low.c===1?'ROUTE_TO_MANUAL_CREATION':'CREATE',parent:{matnr:s.par.matnr,geometric_similarity:+s.ps.toFixed(4)},
@@ -487,7 +493,7 @@ const text=k=>k==='json'?JSON.stringify(payload(),null,2):csv();
 function out(){$('out').textContent=text(outFmt);$('cpS').textContent=''}
 function save(k){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([(k==='csv'?'﻿':'')+text(k)],{type:k==='json'?'application/json':'text/csv;charset=utf-8'}));a.download=`${released||'draft'}.${k}`;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),2000)}
 const go=(el,foc)=>{el.scrollIntoView({block:'start'});(foc||el).focus({preventScroll:true})};
-function release(){if(bad||S0.decN>S0.okN||released)return;released='VP-'+new Date().toISOString().slice(2,10).replace(/-/g,'')+'-'+String(Math.floor(Math.random()*9000+1000));render();go($('conf'))}
+function release(){if(bad||S0.decN>S0.okN||released)return;released='VP-'+(d=>String(d.getFullYear()).slice(2)+String(d.getMonth()+1).padStart(2,'0')+String(d.getDate()).padStart(2,'0'))(new Date())+'-'+String(Math.floor(Math.random()*9000+1000));render();go($('conf'))}
 document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const d=b.dataset;
  if(d.d){dec[d.d]={c:+d.c};released=null;run();document.querySelector(`[data-d="${d.d}"][data-c="${d.c}"]`)?.focus({preventScroll:true})}
  else if(d.g){gtab=d.g;full=false;render();document.querySelector(`[data-g="${d.g}"]`).focus({preventScroll:true})}

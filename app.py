@@ -57,15 +57,16 @@ with st.sidebar:
     )
     preset = st.selectbox("Example", list(PRESETS))
     d = PRESETS[preset]
-    length_mm = st.slider("Length (mm)", 50.0, 500.0, d[0], 5.0)
-    width_mm = st.slider("Width (mm)", 30.0, 400.0, d[1], 5.0)
-    height_mm = st.slider("Height (mm)", 5.0, 150.0, d[2], 1.0)
-    bore_diameter_mm = st.slider("Bore diameter (mm)", 2.0, 100.0, d[3], 1.0)
-    bore_depth_mm = st.slider("Bore depth (mm)", 5.0, 150.0, d[4], 1.0)
+    # Keys include the example, so switching examples always loads its own values.
+    length_mm = st.slider("Length (mm)", 50.0, 500.0, d[0], 5.0, key=f"{preset} length")
+    width_mm = st.slider("Width (mm)", 30.0, 400.0, d[1], 5.0, key=f"{preset} width")
+    height_mm = st.slider("Height (mm)", 5.0, 150.0, d[2], 1.0, key=f"{preset} height")
+    bore_diameter_mm = st.slider("Bore diameter (mm)", 2.0, 100.0, d[3], 1.0, key=f"{preset} bore diameter")
+    bore_depth_mm = st.slider("Bore depth (mm)", 5.0, 150.0, d[4], 1.0, key=f"{preset} bore depth")
     mat_keys = list(MATERIAL_PROPS)
-    material_grade = st.selectbox("Material", mat_keys, index=mat_keys.index(d[5]))
+    material_grade = st.selectbox("Material", mat_keys, index=mat_keys.index(d[5]), key=f"{preset} material")
     tol_keys = list(TOLERANCE_MULTIPLIER)
-    tolerance_class = st.selectbox("Tolerance", tol_keys, index=tol_keys.index(d[6]))
+    tolerance_class = st.selectbox("Tolerance", tol_keys, index=tol_keys.index(d[6]), key=f"{preset} tolerance")
 
 st.title("VariantPilot: new part to SAP proposal")
 
