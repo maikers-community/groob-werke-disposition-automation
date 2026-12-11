@@ -4,12 +4,10 @@
 
 Give VariantPilot a new part. The agent looks for duplicates, finds the part it descends from, derives the master data, plans it, prices it and builds the SAP proposal. What the data can't answer goes to a person. The agent proposes, a person releases.
 
-![VariantPilot web demo](docs/screenshot.png)
+![The agent's steps for one part, ending at two decisions for a person](docs/screenshot.png)
 
 ## Demo
-A 30-second run through the decisions and the release in the web demo, recorded before the **Run the agent** button and the agent inbox were added: catch a near-duplicate, match a new shaft to its parent, make the three open decisions, check planning and price, and release the SAP proposal.
-
-The drawing shows the new part over its parent, with dimensions and a list of what changed. The button at the top right always leads to the next open decision, then to the release.
+A 33-second run through the web demo: the agent works through a material swap step by step and stops at two decisions. A person answers them and releases the proposal. Then the agent sorts an inbox of 25 requests.
 
 ![VariantPilot demo recording](docs/demo.gif)
 
@@ -99,7 +97,7 @@ VariantPilot sits between CAD check-in and SAP release. There is no parallel dat
 6. **Business impact calculator.** Enter duplicate rate, minutes saved, hourly rate and cost per duplicate to see annual impact in the company's own terms.
 
 ## Walkthrough
-Deep, tight bore in 42CrMo4: parent ranking, 3-bucket master record and the three decisions that reach a person.
+Deep, tight bore in 42CrMo4: the agent's steps, parent ranking, 3-bucket master record, the three decisions that reach a person, and the agent inbox.
 
 ![VariantPilot full walkthrough](docs/screenshot-full.png)
 
