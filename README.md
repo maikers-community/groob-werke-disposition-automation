@@ -189,7 +189,7 @@ The first command prints each step for one part. The examples are `duplicate`, `
 `python demo_cli.py` still prints the engine's raw results for three parts as JSON, without the agent.
 
 ### Connect a language model
-This is optional. The agent works with any server that offers the OpenAI chat completions API with tool calls, such as OpenAI, Azure or a local model.
+This is optional. The agent works with OpenAI, and with any other server that offers the OpenAI chat completions API with tool calls, such as Azure or a local model.
 
 1. Copy the example settings. On Windows, use `copy` instead of `cp`.
 
@@ -205,7 +205,14 @@ This is optional. The agent works with any server that offers the OpenAI chat co
    | `VP_LLM_API_KEY` | Your API key. A local server usually needs none |
    | `VP_LLM_BASE_URL` | The server address. Leave it empty for OpenAI itself |
 
-   For example, for a local model in [Ollama](https://ollama.com) that supports tool calls:
+   For example, for OpenAI:
+
+   ```bash
+   VP_LLM_MODEL=gpt-6-luna
+   VP_LLM_API_KEY=your-key
+   ```
+
+   For a local model in [Ollama](https://ollama.com) that supports tool calls:
 
    ```bash
    VP_LLM_MODEL=qwen3
