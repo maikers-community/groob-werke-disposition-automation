@@ -4,6 +4,13 @@
 
 ![VariantPilot web demo](docs/screenshot.png)
 
+## Demo
+A 30-second run through the web demo: catch a near-duplicate, match a new shaft to its parent, make the three open decisions, check planning and price, and release the SAP proposal.
+
+![VariantPilot demo recording](docs/demo.gif)
+
+[Sharper MP4 version](docs/demo.mp4)
+
 ## The problem
 A manufacturer releases about 1,000 new part numbers a day, and almost all of them are variants of parts that already exist. The ERP treats each one as a blank slate. Text search can't see geometry, so duplicates get created, parent lineage is lost, and master data, planning parameters and prices are re-derived by hand every time, by different people, with different results.
 
