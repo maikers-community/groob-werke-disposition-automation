@@ -13,6 +13,29 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class Imports(unittest.TestCase):
+    HEADER = "length_mm;width_mm;height_mm;bore_diameter_mm;bore_depth_mm;material_grade;tolerance_class\n"
+
+    def test_semicolons_and_decimal_commas(self):
+        rows = parse_requests((self.HEADER + "120,5;80;15;14,25;15;AL6061;IT7\n").encode("utf-8-sig"), "excel.csv")
+        self.assertEqual((rows[0]["part"]["length_mm"], rows[0]["part"]["bore_diameter_mm"]), (120.5, 14.25))
+
+    def test_unclear_numbers_and_encodings_are_explained(self):
+        for value in ("1.200", "1.200,5", "12,5,1", "abc", ""):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "Row 1: length_mm must be a number"):
+                parse_requests((self.HEADER + f"{value};80;15;14;15;AL6061;IT7").encode(), "excel.csv")
+        with self.assertRaisesRegex(ValueError, "CSV UTF-8"):
+            parse_requests("title\nGehäuse".encode("cp1252"), "excel.csv")
+        with self.assertRaisesRegex(ValueError, "semicolons"):
+            parse_requests((self.HEADER.replace(";", ",") + "120,5,80,15,14,15,AL6061,IT7").encode(), "parts.csv")
+
+    def test_malformed_json_is_refused_with_a_message(self):
+        with self.assertRaisesRegex(ValueError, "nested too deeply"):
+            parse_requests(b"[" * 200000, "deep.json")
+        for field in ("material_grade", "tolerance_class"):
+            for value in (["IT7"], {}, None, 7):
+                with self.subTest(field=field, value=value), self.assertRaisesRegex(ValueError, "must be text"):
+                    parse_requests(json.dumps([{**EXAMPLES["variant"], field: value}]).encode(), "parts.json")
+
     def test_csv_and_nested_json_preserve_the_same_part(self):
         imported = parse_requests((ROOT / "examples/requests.csv").read_bytes(), "requests.csv")
         self.assertEqual(len(imported), 4)

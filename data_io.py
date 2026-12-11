@@ -2,6 +2,7 @@
 import csv
 import io
 import json
+import re
 from pathlib import Path
 from typing import Any, Dict, List
 
@@ -13,6 +14,15 @@ MAX_CATALOGUE_ROWS = 10000
 NUMERIC = set(PART_KEYS[:5]) | {"base_price_eur", "annual_demand", "actual_lead_time_days", "demand_cv", "safety_stock"}
 
 
+def _number(text: Any, semicolons: bool) -> float:
+    """Files separated by semicolons come from spreadsheets that also write decimal commas."""
+    if semicolons and isinstance(text, str):
+        if re.fullmatch(r"\s*-?\d{1,3}(\.\d{3})+(,\d+)?\s*", text):
+            raise ValueError("ambiguous thousands separator")  # 1.200 could be 1200 or 1.2
+        text = text.replace(",", ".")
+    return float(text)
+
+
 def _rows(content: bytes, filename: str, collection: str, limit: int) -> List[Dict[str, Any]]:
     if len(content) > MAX_BYTES:
         raise ValueError("Import files must be at most 10 MB.")
@@ -20,18 +30,22 @@ def _rows(content: bytes, filename: str, collection: str, limit: int) -> List[Di
         text = content.decode("utf-8-sig")
         suffix = Path(filename).suffix.lower()
         if suffix == ".csv":
-            reader = csv.DictReader(io.StringIO(text))
+            header = text.lstrip().split("\n", 1)[0]
+            semicolons = header.count(";") > header.count(",")
+            reader = csv.DictReader(io.StringIO(text), delimiter=";" if semicolons else ",")
             if not reader.fieldnames or len(set(reader.fieldnames)) != len(reader.fieldnames):
                 raise ValueError("CSV headers must be present and unique.")
             rows = []
             for row in reader:
                 if None in row:
-                    raise ValueError("A CSV row has more values than headers.")
+                    raise ValueError(f"Row {len(rows) + 1} has more values than headers. If numbers use decimal commas, "
+                                     "separate the columns with semicolons.")
                 for key in NUMERIC & row.keys():
                     try:
-                        row[key] = float(row[key])
+                        row[key] = _number(row[key], semicolons)
                     except (TypeError, ValueError):
-                        raise ValueError(f"Row {len(rows) + 1}: {key} must be a number.") from None
+                        raise ValueError(f"Row {len(rows) + 1}: {key} must be a number without thousands separators, "
+                                         f"not {str(row[key] or 'empty')[:40]!r}.") from None
                 rows.append(row)
                 if len(rows) > limit:
                     raise ValueError(f"At most {limit:,} rows can be imported at once.")
@@ -41,7 +55,11 @@ def _rows(content: bytes, filename: str, collection: str, limit: int) -> List[Di
                 rows = rows.get(collection, [rows])
         else:
             raise ValueError("Use a .csv or .json file.")
-    except (UnicodeDecodeError, json.JSONDecodeError, csv.Error) as exc:
+    except UnicodeDecodeError:
+        raise ValueError("The file isn't saved as UTF-8. In Excel, choose the file type CSV UTF-8.") from None
+    except RecursionError:
+        raise ValueError("The JSON file is nested too deeply.") from None
+    except (json.JSONDecodeError, csv.Error) as exc:
         raise ValueError(f"Invalid UTF-8 {Path(filename).suffix} file: {exc}") from exc
     if not isinstance(rows, list) or not 1 <= len(rows) <= limit or not all(isinstance(row, dict) for row in rows):
         raise ValueError(f"Provide between 1 and {limit:,} objects in the {collection} collection.")

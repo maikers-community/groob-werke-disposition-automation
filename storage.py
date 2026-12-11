@@ -79,11 +79,12 @@ class WorkflowStore:
         run.revision = row["revision"]
         return run
 
-    def list_runs(self, limit: int = 200) -> List[Dict[str, Any]]:
+    def list_runs(self) -> List[Dict[str, Any]]:
+        """Every saved run, newest first, with the part it is about."""
         with closing(self._connect()) as db:
-            rows = db.execute("SELECT run_id, revision, status, updated_at FROM runs ORDER BY updated_at DESC LIMIT ?",
-                              (limit,)).fetchall()
-        return [dict(row) for row in rows]
+            rows = db.execute("""SELECT run_id, revision, status, updated_at, json_extract(snapshot, '$.part') AS part
+                                 FROM runs ORDER BY updated_at DESC""").fetchall()
+        return [{**dict(row), "part": json.loads(row["part"])} for row in rows]
 
     def history(self, run_id: str) -> List[Dict[str, Any]]:
         with closing(self._connect()) as db:

@@ -60,7 +60,7 @@ class StreamlitImport(unittest.TestCase):
                                        if store.load(row["run_id"]).part["tolerance_class"] == "IT7")
                         page.get_by_role("tab", name="Saved workflows", exact=True).click()
                         page.get_by_role("combobox", name="Saved run", exact=True).click()
-                        page.get_by_role("option", name=f"{variant.run_id} · ON_HOLD", exact=True).click()
+                        page.get_by_role("option", name=f"· on hold · {variant.run_id[:11]}").click()
                         page.get_by_role("textbox", name="Your name", exact=True).fill("Browser Reviewer")
                         page.get_by_role("textbox", name="Your name", exact=True).press("Tab")
                         page.get_by_role("button", name="Use plan QM-TIGHT-01", exact=True).click()

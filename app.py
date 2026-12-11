@@ -397,6 +397,13 @@ def show_imports():
         st.info("Open Saved workflows to review decisions, release a proposal, or export its JSON.")
 
 
+def saved_label(row):
+    p = row["part"]
+    bore = f"bore {p['bore_diameter_mm']:g}" if p["bore_diameter_mm"] else "no bore"
+    return (f"{p['length_mm']:g} × {p['width_mm']:g} × {p['height_mm']:g} mm, {bore}, {p['material_grade']}, "
+            f"{p['tolerance_class']} · {row['status'].replace('_', ' ').lower()} · {row['run_id'][:11]}")
+
+
 def show_saved():
     st.subheader("Saved workflows")
     rows = STORE.list_runs()
@@ -404,7 +411,8 @@ def show_saved():
         st.info("Run the agent or import requests to save the first workflow.")
         return
     by_id = {row["run_id"]: row for row in rows}
-    chosen = st.selectbox("Saved run", list(by_id), format_func=lambda key: f"{key} · {by_id[key]['status']}")
+    chosen = st.selectbox("Saved run", list(by_id), format_func=lambda key: saved_label(by_id[key]),
+                          help="Type to search by size, material, status or proposal ID.")
     session_key = f"saved workflow {chosen}"
     reload = st.button("Reload saved workflow")
     try:
@@ -416,7 +424,7 @@ def show_saved():
         return
     if run.revision != by_id[chosen]["revision"]:
         st.warning("A newer revision is saved. Reload this workflow before deciding.")
-    st.caption(f"Created {run.created_at} · {run.mode}")
+    st.caption(f"{chosen} · created {run.created_at} · {run.mode}")
     show_result_of(run, f"saved {chosen}")
     st.download_button("Download revision history", json.dumps(STORE.history(chosen), indent=2),
                        f"{chosen}-history.json", "application/json")

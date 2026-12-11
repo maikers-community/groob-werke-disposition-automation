@@ -86,6 +86,9 @@ def validate_part(part: Dict[str, Any]) -> Dict[str, Any]:
                 raise ValueError(f"{name} can't be negative.")
         elif value <= 0:
             raise ValueError(f"{name} must be more than 0 mm.")
+    for key, name in (("material_grade", "Material grade"), ("tolerance_class", "Tolerance class")):
+        if not isinstance(part.get(key), str):
+            raise ValueError(f"{name} must be text.")
     if part.get("material_grade") not in MATERIAL_PROPS:
         raise ValueError(f"Unknown material grade: {part.get('material_grade')}.")
     if part.get("tolerance_class") not in TOLERANCE_MULTIPLIER:

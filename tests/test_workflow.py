@@ -1,5 +1,7 @@
 import os
 import sqlite3
+import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -90,6 +92,24 @@ class Workflows(unittest.TestCase):
             self.store.save(restarted)
         with sqlite3.connect(str(self.store.path)) as db, self.assertRaises(sqlite3.IntegrityError):
             db.execute("DELETE FROM revisions")
+
+    def test_every_saved_run_stays_listed_with_its_part(self):
+        first = DispositionAgent().run(EXAMPLES["variant"])
+        self.store.save(first)
+        for _ in range(205):
+            self.store.save(DispositionAgent().run(EXAMPLES["duplicate"]))
+        rows = self.store.list_runs()
+        self.assertEqual(len(rows), 206)
+        self.assertEqual((rows[-1]["run_id"], rows[-1]["part"]), (first.run_id, EXAMPLES["variant"]))
+
+    def test_cli_explains_a_file_that_is_not_a_database(self):
+        path = Path(self.temp.name) / "notes.txt"
+        path.write_text("not a database " * 100)
+        done = subprocess.run([sys.executable, "workflow_cli.py", "--db", str(path), "--list"],
+                              cwd=Path(__file__).resolve().parents[1], capture_output=True, text=True)
+        self.assertEqual(done.returncode, 2)
+        self.assertIn("can't be used as a workflow database", done.stderr)
+        self.assertNotIn("Traceback", done.stderr)
 
     def test_backup_can_be_restored(self):
         run = DispositionAgent().run(EXAMPLES["swap"])

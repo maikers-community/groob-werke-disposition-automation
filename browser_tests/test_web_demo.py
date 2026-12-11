@@ -96,6 +96,8 @@ class WebDemo(unittest.TestCase):
         held = self.payload()
         self.assertEqual(held["status"], "ON_HOLD")
         self.assertEqual(held["waiting_on"], ["costing"])
+        self.assertIsNone(held["released_by"])
+        self.assertEqual(held["on_hold_by"], "Kim")
         self.assertIsNone(held["segments"]["MBEW"]["STPRS"])
         self.assertEqual(json.loads(self.download("json")), held)
         rows = list(csv.DictReader(io.StringIO(self.download("csv"))))
