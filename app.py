@@ -1,132 +1,195 @@
 import json
+
 import pandas as pd
 import streamlit as st
+
 from engine import CATALOGUE, MATERIAL_PROPS, TOLERANCE_MULTIPLIER, derive_variant_record
 
-st.set_page_config(page_title="VariantPilot | Pre-Release ERP Co-Pilot", layout="wide")
+st.set_page_config(page_title="VariantPilot", layout="wide")
 
-st.title("VariantPilot — Pre-Release Part Lineage & Delta-Pricing Co-Pilot")
-st.caption("Eliminating blank-slate ERP creation by deriving master data, MRP parameters, and context-aware pricing from geometric parent parts.")
-
-# Sidebar: Incoming CAD / Engineering Parameters
-st.sidebar.header("1. Incoming CAD Variant Parameters")
-
-preset = st.sidebar.selectbox(
-    "Load Demo Preset",
-    [
-        "Scenario A: Variant (Enlarged Bore + Tight IT7 Tolerance)",
-        "Scenario B: Duplicate Trap (99% Match to MAT-44812)",
-        "Scenario C: Material Swap (AL6061 -> Stainless 1.4301)",
-        "Scenario D: Completely New Geometry",
-    ],
-)
-
-if "Scenario B" in preset:
-    defaults = (120.0, 80.0, 15.0, 10.0, 15.0, "AL6061", "ISO2768-m")
-elif "Scenario C" in preset:
-    defaults = (120.0, 80.0, 15.0, 12.0, 15.0, "STEEL-1.4301", "ISO2768-m")
-elif "Scenario D" in preset:
-    defaults = (450.0, 320.0, 110.0, 65.0, 90.0, "STEEL-C45", "IT6")
-else:
-    defaults = (120.0, 80.0, 15.0, 14.0, 15.0, "AL6061", "IT7")
-
-length_mm = st.sidebar.slider("Length (mm)", 50.0, 500.0, defaults[0], 5.0)
-width_mm = st.sidebar.slider("Width (mm)", 30.0, 400.0, defaults[1], 5.0)
-height_mm = st.sidebar.slider("Height (mm)", 5.0, 150.0, defaults[2], 1.0)
-bore_diameter_mm = st.sidebar.slider("Bore Diameter (mm)", 2.0, 100.0, defaults[3], 1.0)
-bore_depth_mm = st.sidebar.slider("Bore Depth (mm)", 5.0, 150.0, defaults[4], 1.0)
-
-mat_keys = list(MATERIAL_PROPS.keys())
-material_grade = st.sidebar.selectbox("Material Grade", mat_keys, index=mat_keys.index(defaults[5]))
-
-tol_keys = list(TOLERANCE_MULTIPLIER.keys())
-tolerance_class = st.sidebar.selectbox("Tolerance Class", tol_keys, index=tol_keys.index(defaults[6]))
-
-incoming_part = {
-    "length_mm": length_mm,
-    "width_mm": width_mm,
-    "height_mm": height_mm,
-    "bore_diameter_mm": bore_diameter_mm,
-    "bore_depth_mm": bore_depth_mm,
-    "material_grade": material_grade,
-    "tolerance_class": tolerance_class,
+PRESETS = {
+    "Larger bore, tight IT7 tolerance": (120.0, 80.0, 15.0, 14.0, 15.0, "AL6061", "IT7"),
+    "Duplicate of MAT-44812": (120.0, 80.0, 15.0, 10.0, 15.0, "AL6061", "ISO2768-m"),
+    "Material swap to stainless 1.4301": (120.0, 80.0, 15.0, 12.0, 15.0, "STEEL-1.4301", "ISO2768-m"),
+    "Completely new geometry": (450.0, 320.0, 110.0, 65.0, 90.0, "STEEL-C45", "IT6"),
 }
 
-result = derive_variant_record(incoming_part)
+LABELS = {
+    "base_unit": "Base unit",
+    "procurement_type": "Procurement type",
+    "material_group": "Material group",
+    "preferred_vendor": "Preferred vendor",
+    "vendor": "Vendor",
+    "material_number": "Material number",
+    "description": "Description",
+    "net_weight_kg": "Net weight (kg)",
+    "planned_delivery_time_days": "Planned delivery time (days)",
+    "mrp_type": "MRP type",
+    "lot_size": "Lot sizing",
+    "lot_qty": "Lot quantity",
+    "estimated_standard_price_eur": "Standard price (EUR)",
+    "safety_stock": "Safety stock",
+    "reorder_point": "Reorder point",
+    "quality_inspection_plan": "Quality inspection plan",
+    "price_review": "Price review",
+    "parent_price_eur": "Parent price",
+    "realised_markup": "Realised markup",
+    "setup_per_piece": "Setup per piece",
+}
+PLANNING = ("planned_delivery_time_days", "mrp_type", "lot_size", "lot_qty", "safety_stock", "reorder_point")
 
-# Main Dashboard
-decision = result["decision"]
 
-if decision == "DUPLICATE_BLOCKED":
-    st.error(f"**DUPLICATE DETECTED ({result['similarity_score']*100:.1f}% Match)** — {result['message']}")
-    st.info("Action: Engineering workflow halted. Existing material number linked without creating duplicate ERP master data.")
-elif decision == "NEW_DESIGN_REQUIRED":
-    st.warning(f"**NEW DESIGN DETECTED ({result['similarity_score']*100:.1f}% Max Similarity)** — {result['message']}")
-else:
-    st.success(
-        f"**PARENT MATCHED: {result['parent_material_id']}** ({result['parent_description']}) "
-        f"— Similarity: **{result['similarity_score']*100:.1f}%**"
+def label(key: str) -> str:
+    return LABELS.get(key, key.replace("_", " ").capitalize())
+
+
+def table(rows, **kwargs):
+    # Text columns keep mixed values (numbers and codes) readable in one column.
+    st.dataframe(pd.DataFrame(rows).astype(str), hide_index=True, **kwargs)
+
+
+# Sidebar: the incoming part
+with st.sidebar:
+    st.header("New part")
+    st.write(
+        "Pick an example or set the values from the CAD model. VariantPilot finds the closest "
+        "existing part, derives what changed and lists what a person has to decide."
     )
+    preset = st.selectbox("Example", list(PRESETS))
+    d = PRESETS[preset]
+    length_mm = st.slider("Length (mm)", 50.0, 500.0, d[0], 5.0)
+    width_mm = st.slider("Width (mm)", 30.0, 400.0, d[1], 5.0)
+    height_mm = st.slider("Height (mm)", 5.0, 150.0, d[2], 1.0)
+    bore_diameter_mm = st.slider("Bore diameter (mm)", 2.0, 100.0, d[3], 1.0)
+    bore_depth_mm = st.slider("Bore depth (mm)", 5.0, 150.0, d[4], 1.0)
+    mat_keys = list(MATERIAL_PROPS)
+    material_grade = st.selectbox("Material", mat_keys, index=mat_keys.index(d[5]))
+    tol_keys = list(TOLERANCE_MULTIPLIER)
+    tolerance_class = st.selectbox("Tolerance", tol_keys, index=tol_keys.index(d[6]))
 
+st.title("VariantPilot: new part to SAP proposal")
+
+
+def show_result():
+    if bore_diameter_mm >= min(length_mm, width_mm):
+        st.error("The bore must be smaller than the part's length and width. Reduce the bore diameter.")
+        return
+    if bore_depth_mm > height_mm:
+        st.error(f"The bore can't be deeper than the part ({height_mm:g} mm). Reduce the bore depth.")
+        return
+
+    result = derive_variant_record(
+        {
+            "length_mm": length_mm,
+            "width_mm": width_mm,
+            "height_mm": height_mm,
+            "bore_diameter_mm": bore_diameter_mm,
+            "bore_depth_mm": bore_depth_mm,
+            "material_grade": material_grade,
+            "tolerance_class": tolerance_class,
+        }
+    )
+    match = f"{result['similarity_score'] * 100:.1f}%"
+
+    if result["decision"] == "DUPLICATE_BLOCKED":
+        st.error(f"**This part already exists ({match} match).** {result['message']}")
+        return
+    if result["decision"] == "NEW_DESIGN_REQUIRED":
+        st.warning(f"**New design: the closest part matches only {match}.** {result['message']}")
+        return
+
+    carried = result["bucket_1_auto_inherited"]
+    derived = result["bucket_2_delta_derived"]
+    human = result["bucket_3_human_signoff_required"]
+    price = derived["estimated_standard_price_eur"]
+    parent_price = result["price_breakdown"]["parent_price_eur"]
+
+    st.success(f"**Variant of {result['parent_material_id']}**, {result['parent_description']}")
     m1, m2, m3, m4 = st.columns(4)
-    m1.metric("Derived Price", f"{result['bucket_2_delta_derived']['estimated_standard_price_eur']:.2f} EUR")
-    m2.metric("Derived Net Weight", f"{result['bucket_2_delta_derived']['net_weight_kg']:.3f} kg")
-    m3.metric("GR-Backed Lead Time", f"{result['bucket_2_delta_derived']['planned_delivery_time_days']} days")
-    m4.metric("Human Fields Needed", f"{len(result['bucket_3_human_signoff_required'])} fields")
+    m1.metric("Match", match)
+    m2.metric("Price", f"€{price:,.2f}", f"{price - parent_price:+,.2f} from parent", delta_color="off")
+    m3.metric("Lead time", f"{derived['planned_delivery_time_days']} days")
+    m4.metric("Decisions for a person", len(human))
 
-    st.subheader("Explainable Derivation Math")
-    for line in result["explainability_log"]:
-        st.write(f"- {line}")
+    t_match, t_record, t_plan, t_price, t_sap = st.tabs(["Match", "Record", "Plan", "Price", "SAP"])
 
-    col1, col2, col3 = st.columns(3)
+    with t_match:
+        st.subheader("Closest existing parts")
+        st.dataframe(
+            pd.DataFrame(result["comparables"]).assign(similarity=lambda x: x["similarity"] * 100),
+            hide_index=True,
+            column_config={
+                "material_id": "Part",
+                "similarity": st.column_config.ProgressColumn("Match", format="%.1f%%", min_value=0, max_value=100),
+                "annual_demand": "Demand a year",
+                "lead_time_days": "Lead time (days)",
+                "safety_stock": "Safety stock",
+            },
+        )
 
-    with col1:
-        st.markdown("### Bucket 1: Auto-Inherit")
-        st.caption("Copied silently from parent")
-        st.json(result["bucket_1_auto_inherited"])
+    with t_record:
+        st.subheader("What a person decides")
+        if not human:
+            st.success("Nothing. Every field is carried over or derived.")
+        for key, item in human.items():
+            lines = [f"**{label(key)}.** {item['reason']}"]
+            if "options" in item:
+                lines.append("Options: " + ", ".join(map(str, item["options"])))
+            if "suggested" in item:
+                lines.append(f"Suggested: {item['suggested']}")
+            st.warning("\n\n".join(lines))
+        c1, c2 = st.columns(2)
+        with c1:
+            st.subheader("Derived from the parent")
+            table([{"Field": label(k), "Proposed": v} for k, v in derived.items()])
+        with c2:
+            st.subheader("Carried over unchanged")
+            table([{"Field": label(k), "Value": v} for k, v in carried.items()])
+        with st.expander("How each value was derived", expanded=True):
+            for line in result["explainability_log"]:
+                st.markdown(f"- {line}")
 
-    with col2:
-        st.markdown("### Bucket 2: Delta-Derive")
-        st.caption("Calculated from geometry & history")
-        st.json(result["bucket_2_delta_derived"])
+    with t_plan:
+        st.subheader("Planning parameters")
+        table([{"Parameter": label(k), "Proposed": derived[k]} for k in PLANNING if k in derived])
+        st.caption("Based on the demand and lead times of the five closest parts.")
 
-    with col3:
-        st.markdown("### Bucket 3: Human-Decide")
-        st.caption("Requires specialist sign-off")
-        st.json(result["bucket_3_human_signoff_required"])
-
-    c4, c5 = st.columns(2)
-    with c4:
-        st.markdown("### Comparable parts (planning basis)")
-        st.dataframe(pd.DataFrame(result["comparables"]), use_container_width=True, hide_index=True)
-    with c5:
-        st.markdown("### Price = parent + delta")
+    with t_price:
+        st.subheader(f"€{parent_price:,.2f} parent price becomes €{price:,.2f}")
         pb = result["price_breakdown"]
-        st.dataframe(pd.DataFrame([{"component": k, "EUR": v} for k, v in pb.items()]), use_container_width=True, hide_index=True)
+        markup = pb["realised_markup"]
+        parts = {k: v for k, v in pb.items() if k not in ("parent_price_eur", "realised_markup")}
+        st.bar_chart(
+            pd.DataFrame({"Change": [label(k) for k in parts], "EUR": list(parts.values())}),
+            x="Change", y="EUR", horizontal=True, color="#1240e0",
+        )
+        st.caption(f"Cost differences are valued at the parent's realised markup of {markup:.2f}.")
 
-    with st.expander("View SAP BAPI / IDoc Release Payload (`BAPI_MATERIAL_SAVEDATA`)"):
-        st.code(json.dumps(result["sap_bapi_payload"], indent=2), language="json")
+    with t_sap:
+        st.subheader("SAP payload")
+        if human:
+            st.info(f"{len(human)} open decision{'s' if len(human) != 1 else ''} to settle before this is released.")
+        payload = json.dumps(result["sap_bapi_payload"], indent=2)
+        st.download_button("Download JSON", payload, "BAPI_MATERIAL_SAVEDATA.json", "application/json", type="primary")
+        st.code(payload, language="json")
+
+
+show_result()
 
 st.divider()
-st.subheader("Live Business Impact Calculator (Company Baseline)")
+st.subheader("Business impact")
+st.caption("1,000 new part numbers a day, 250 working days a year.")
 c1, c2, c3 = st.columns(3)
-dup_rate = c1.slider("Current Duplicate Rate (%)", 5, 50, 20)
-mins_saved = c2.slider("Minutes Saved per Valid Variant", 5, 45, 18)
-hourly_rate = c3.number_input("Loaded Engineering/MDM Hourly Rate (EUR)", 40, 150, 75)
-
-daily_parts = 1000
-working_days = 250
-annual_parts = daily_parts * working_days
+dup_rate = c1.slider("Duplicate rate today (%)", 5, 50, 20)
+mins_saved = c2.slider("Minutes saved per variant", 5, 45, 18)
+hourly_rate = c3.number_input("Loaded hourly rate (EUR)", 40, 150, 75)
+annual_parts = 1000 * 250
 avoided_duplicates = int(annual_parts * (dup_rate / 100.0))
-valid_variants = annual_parts - avoided_duplicates
-hours_saved = int((valid_variants * mins_saved) / 60.0)
-direct_labor_savings = hours_saved * hourly_rate
-
+hours_saved = int((annual_parts - avoided_duplicates) * mins_saved / 60.0)
 b1, b2, b3 = st.columns(3)
-b1.metric("Duplicate Material Numbers Prevented / Yr", f"{avoided_duplicates:,}")
-b2.metric("Master Data & Quoting Hours Saved / Yr", f"{hours_saved:,} hrs")
-b3.metric("Direct Process Cost Savings / Yr", f"{direct_labor_savings:,.0f} EUR")
+b1.metric("Duplicate numbers avoided a year", f"{avoided_duplicates:,}")
+b2.metric("Hours saved a year", f"{hours_saved:,}")
+b3.metric("Labour cost saved a year", f"€{hours_saved * hourly_rate:,.0f}")
 
-with st.expander("Reference ERP Catalogue Snapshot"):
-    st.caption(f"{len(CATALOGUE)} synthetic parts")
-    st.dataframe(pd.DataFrame(CATALOGUE), use_container_width=True)
+with st.expander(f"Catalogue used for matching ({len(CATALOGUE)} made-up parts)"):
+    st.dataframe(pd.DataFrame(CATALOGUE), hide_index=True)
