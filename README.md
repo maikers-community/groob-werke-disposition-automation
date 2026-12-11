@@ -7,6 +7,8 @@
 ## Demo
 A 30-second run through the web demo: catch a near-duplicate, match a new shaft to its parent, make the three open decisions, check planning and price, and release the SAP proposal.
 
+The drawing shows the new part over its parent, with dimensions and a list of what changed. The button at the top right always leads to the next open decision, then to the release.
+
 ![VariantPilot demo recording](docs/demo.gif)
 
 [Sharper MP4 version](docs/demo.mp4)
@@ -32,6 +34,10 @@ Deep, tight bore in 42CrMo4: parent ranking, 3-bucket master record and the thre
 
 ![VariantPilot full walkthrough](docs/screenshot-full.png)
 
+It works on a phone too:
+
+<img src="docs/screenshot-phone.png" alt="VariantPilot on a phone" width="320">
+
 ## Run it
 ```bash
 # One-click web demo, no install: open in any browser
@@ -46,9 +52,10 @@ streamlit run app.py      # interactive UI + ROI calculator
 ## Files
 | File | What it is |
 |---|---|
-| `web_demo.html` | Self-contained interactive demo: part drawing, parent ranking, 3-bucket record, planning, price waterfall, interaction heatmap, SAP JSON/CSV with release step, ROI |
+| `web_demo.html` | Self-contained interactive demo: part drawing, parent ranking, 3-bucket record, planning, price build-up, bore cost heatmap, release step with JSON/CSV download, business impact |
+| `index.html` | Opens `web_demo.html`, so the folder can be hosted as a website |
 | `engine.py` | Python engine: catalogue, similarity, comparables-based planning, cost model, 3-bucket derivation, BAPI payload |
-| `app.py` | Streamlit UI on top of the engine |
+| `app.py` | Streamlit UI on top of the engine: Match, Record, Plan, Price and SAP tabs |
 | `demo_cli.py` | Scripted scenarios |
 
 ## Data
