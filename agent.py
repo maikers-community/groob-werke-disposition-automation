@@ -692,12 +692,16 @@ class OfflineBackend(LLMBackend):
 # LIVE BACKEND
 # ---------------------------------------------------------
 class OpenAICompatibleBackend(LLMBackend):
-    """A language model behind any server that speaks the OpenAI chat completions format, with tool calls."""
+    """A language model behind OpenAI or any server that speaks the OpenAI chat completions format, with tool calls.
+
+    OpenAI itself is called through the Responses API, because its newer models only offer tool calls there.
+    """
     name = "live"
 
-    def __init__(self, model: str, api_key: str = "", base_url: str = "", timeout: float = 60.0):
+    def __init__(self, model: str, api_key: str = "", base_url: str = "", timeout: float = 120.0):
         self.model, self.api_key, self.timeout = model, api_key, timeout
         self.base_url = base_url or "https://api.openai.com/v1"
+        self.use_responses = "//api.openai.com" in self.base_url
         self.label = f"Live: {model}"
         self._client = None
 
@@ -707,20 +711,43 @@ class OpenAICompatibleBackend(LLMBackend):
             # Both values are passed on purpose, so the package doesn't pick up other keys on this computer.
             self._client = OpenAI(api_key=self.api_key or "not-needed", base_url=self.base_url,
                                   timeout=self.timeout, max_retries=1)
+        if self.use_responses:
+            return self._respond(messages, tools)
         reply = self._client.chat.completions.create(
             model=self.model, messages=self._chat(messages),
             tools=[{"type": "function", "function": t} for t in tools])
         message = reply.choices[0].message
         if message.tool_calls:
-            call = message.tool_calls[0].function  # one step at a time; the model can ask for the others next
-            try:
-                args = json.loads(call.arguments or "{}")
-            except json.JSONDecodeError:
-                args = None  # the schema check refuses this and tells the model
-            return ToolCall(call.name, args, (message.content or "").strip())
-        if not (message.content or "").strip():
-            raise ValueError("The model returned neither a tool call nor text.")
-        return FinalAnswer(message.content.strip())
+            return self._move(message.tool_calls[0].function, message.content)
+        return self._move(None, message.content)
+
+    def _respond(self, messages: List[Dict[str, Any]], tools: List[Dict[str, Any]]) -> Union[ToolCall, FinalAnswer]:
+        items: List[Dict[str, Any]] = []
+        for m in self._chat(messages):
+            if m["role"] == "tool":
+                items.append({"type": "function_call_output", "call_id": m["tool_call_id"], "output": m["content"]})
+                continue
+            if m["content"]:
+                items.append({"role": m["role"], "content": m["content"]})
+            items += [{"type": "function_call", "call_id": c["id"], **c["function"]} for c in m.get("tool_calls", [])]
+        reply = self._client.responses.create(
+            model=self.model, input=items, store=False,
+            tools=[{"type": "function", "strict": False, **t} for t in tools])
+        return self._move(next((o for o in reply.output if o.type == "function_call"), None), reply.output_text)
+
+    @staticmethod
+    def _move(call: Any, text: Optional[str]) -> Union[ToolCall, FinalAnswer]:
+        """The first tool call is the next step (the model can ask for the others afterwards), otherwise the text."""
+        text = (text or "").strip()
+        if call is None:
+            if not text:
+                raise ValueError("The model returned neither a tool call nor text.")
+            return FinalAnswer(text)
+        try:
+            args = json.loads(call.arguments or "{}")
+        except json.JSONDecodeError:
+            args = None  # the schema check refuses this and tells the model
+        return ToolCall(call.name, args, text)
 
     @staticmethod
     def _chat(messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:

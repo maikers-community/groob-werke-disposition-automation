@@ -31,7 +31,16 @@ class MockServer:
                 requests.append({"body": body, "auth": self.headers.get("Authorization"), "path": self.path})
                 message = reply(body)
                 status = message if isinstance(message, int) else 200
-                data = json.dumps({"error": {"message": "mock"}} if status != 200 else {
+                if status == 200 and self.path.endswith("/responses"):
+                    output = [{"type": "function_call", "call_id": c["id"], **c["function"]} for c in message.get("tool_calls", [])]
+                    if message["content"]:
+                        output.insert(0, {"type": "message", "id": "m", "role": "assistant", "status": "completed",
+                                          "content": [{"type": "output_text", "text": message["content"], "annotations": []}]})
+                    message = None
+                    data = json.dumps({"id": "r", "object": "response", "created_at": 0, "model": body["model"],
+                                       "output": output, "parallel_tool_calls": True, "tool_choice": "auto", "tools": []}).encode()
+                else:
+                    data = json.dumps({"error": {"message": "mock"}} if status != 200 else {
                     "id": "x", "object": "chat.completion", "created": 0, "model": body["model"],
                     "choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", **message}}]}).encode()
                 try:
@@ -164,6 +173,20 @@ class Live(unittest.TestCase):
         ids = [c["id"] for m in chat for c in m.get("tool_calls") or []]
         self.assertEqual(ids, [m["tool_call_id"] for m in chat if m["role"] == "tool"])
         self.assertEqual(len(set(ids)), 7)
+
+    def test_openai_responses_api(self):
+        with MockServer(scripted(*GOOD)) as server:
+            backend = A.OpenAICompatibleBackend("mock-model", "test-key", server.url)
+            self.assertFalse(backend.use_responses)
+            self.assertTrue(A.OpenAICompatibleBackend("m", "k").use_responses)
+            backend.use_responses = True
+            run = A.DispositionAgent(backend).run(PART)
+        self.assertEqual((run.mode, run.outcome, len(run.steps), run.explanation), (LIVE, A.WAITING, 7, GOOD[-1]["content"]))
+        self.assertEqual(run.steps[0].thought, "I look for similar parts.")
+        self.assertEqual({r["path"] for r in server.requests}, {"/v1/responses"})
+        items = server.requests[-1]["body"]["input"]
+        self.assertEqual([i["call_id"] for i in items if i.get("type") == "function_call"],
+                         [i["call_id"] for i in items if i.get("type") == "function_call_output"])
 
     def test_bad_calls_are_refused(self):
         bad = [call("release_proposal", {}), call("search_similar_parts", "{not json"),
