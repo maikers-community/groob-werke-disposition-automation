@@ -1,8 +1,11 @@
 import json
+import time
 
 import pandas as pd
 import streamlit as st
 
+from agent import (NOTE, OUTCOME_LABELS, READY, DispositionAgent, backend_from_settings, field_label, run_inbox,
+                   sample_inbox)
 from engine import CATALOGUE, MATERIAL_PROPS, TOLERANCE_MULTIPLIER, derive_variant_record
 
 st.set_page_config(page_title="VariantPilot", layout="wide")
@@ -52,8 +55,7 @@ def table(rows, **kwargs):
 with st.sidebar:
     st.header("New part")
     st.write(
-        "Pick an example or set the values from the CAD model. VariantPilot finds the closest "
-        "existing part, derives what changed and lists what a person has to decide."
+        "Pick an example or set the values from the CAD model. Then run the agent on it."
     )
     preset = st.selectbox("Example", list(PRESETS))
     d = PRESETS[preset]
@@ -68,28 +70,165 @@ with st.sidebar:
     tol_keys = list(TOLERANCE_MULTIPLIER)
     tolerance_class = st.selectbox("Tolerance", tol_keys, index=tol_keys.index(d[6]), key=f"{preset} tolerance")
 
-st.title("VariantPilot: new part to SAP proposal")
+part = {
+    "length_mm": length_mm,
+    "width_mm": width_mm,
+    "height_mm": height_mm,
+    "bore_diameter_mm": bore_diameter_mm,
+    "bore_depth_mm": bore_depth_mm,
+    "material_grade": material_grade,
+    "tolerance_class": tolerance_class,
+}
+
+st.title("VariantPilot, a disposition agent")
+st.write("The agent works through a new part, proposes the SAP record and asks a person what the data can't answer. "
+         "It never releases anything itself.")
+
+
+def part_error():
+    if bore_diameter_mm >= min(length_mm, width_mm):
+        return "The bore must be smaller than the part's length and width. Reduce the bore diameter."
+    if bore_depth_mm > height_mm:
+        return f"The bore can't be deeper than the part ({height_mm:g} mm). Reduce the bore depth."
+    return None
+
+
+def show_step(step):
+    if step.tool == NOTE:
+        st.warning(step.summary)
+        return
+    with st.container(border=True):
+        st.markdown(f"**{step.number}. `{step.tool}`**")
+        if step.thought:
+            st.write(step.thought)
+        (st.write if step.ok else st.warning)(step.summary)
+        with st.expander(f"Details, {step.duration_ms:g} ms"):
+            st.json(step.args)
+
+
+def show_result_of(run, key):
+    """The agent's conclusion, the questions for a person, and the release. Used for one part and for the inbox."""
+    st.subheader(OUTCOME_LABELS[run.outcome])
+    st.write(run.explanation)
+    if run.proposal is None:
+        return
+    released = run.proposal["status"] == "RELEASED"
+    person = st.text_input("Your name", key=f"{key} person", disabled=released,
+                           help="Answers and the release are recorded with the name of the person who made them.")
+    if not person.strip() and not released:
+        st.caption("Enter your name to answer questions or release the proposal.")
+    if run.inbox:
+        st.subheader("Questions for a person")
+    for d in run.inbox:
+        with st.container(border=True):
+            st.markdown(f"**{d.question}**")
+            st.caption(d.reason)
+            for i, option in enumerate(d.options):
+                chosen = d.answer == option["label"]
+                if st.button(("✓ " if chosen else "") + option["label"], key=f"{key} {d.field} {i}", type="primary" if chosen else "secondary",
+                             disabled=released or not person.strip()):
+                    run.answer(d.field, option["label"], person)
+                    st.rerun()
+            if d.answer:
+                st.caption(f"Answered by {d.answered_by}.")
+    st.subheader("Proposal")
+    if released:
+        st.success(f"{run.proposal['proposal_id']} was released by {run.proposal['released_by']}.")
+    elif run.proposal["open_questions"]:
+        n = len(run.proposal["open_questions"])
+        st.info(f"On hold: {n} question{'s' if n != 1 else ''} still open. Open fields stay empty in the SAP file.")
+    elif run.proposal["on_hold_with"]:
+        st.info(f"On hold with {', '.join(run.proposal['on_hold_with'])}. It can be released once they have answered.")
+    else:
+        st.info("Nothing is open. A person can release it.")
+    c1, c2 = st.columns(2)
+    if not released and c1.button("Release", type="primary", key=f"{key} release",
+                                  disabled=run.outcome != READY or not person.strip()):
+        run.release(person)
+        st.rerun()
+    c2.download_button("Download SAP JSON", json.dumps(run.proposal, indent=2, ensure_ascii=False),
+                       f"{run.proposal['proposal_id']}.json", "application/json", key=f"{key} json")
+
+
+def show_agent():
+    backend = backend_from_settings()
+    st.caption(f"**{backend.label}**. " + (
+        "A language model chooses the steps. Part data goes to the server you set up." if backend.name == "live" else
+        "A fixed planner chooses the steps. It needs no API key and nothing leaves this computer."))
+    problem = part_error()
+    if problem:
+        st.error(problem)
+        return
+    st.write(f"Part from the sidebar: {length_mm:g} × {width_mm:g} × {height_mm:g} mm, bore {bore_diameter_mm:g} mm, "
+             f"{bore_depth_mm:g} mm deep, {material_grade}, {tolerance_class}.")
+    start = st.button("Run agent", type="primary")
+    if start:
+        st.session_state.pop("run", None)
+        agent = DispositionAgent(backend)
+        run = agent.start(part)
+        with st.spinner("The agent is working"):
+            for step in agent.stream(run):
+                show_step(step)
+                if backend.name == "offline":
+                    time.sleep(0.5)  # the offline planner is too fast to follow otherwise
+        st.session_state.update(run=run, run_part=part, run_id=st.session_state.get("run_id", 0) + 1)
+        st.rerun()
+    run = st.session_state.get("run")
+    if run and st.session_state.run_part == part:
+        st.caption(f"Run by: {run.mode}")
+        for step in run.steps:
+            show_step(step)
+        show_result_of(run, f"run {st.session_state.run_id}")
+    elif run:
+        st.info("The part has changed since the last run. Run the agent again.")
+
+
+def show_inbox():
+    st.write("The agent works through a queue of new part requests and sorts them, so people only see the ones that "
+             "need them. The requests are made up.")
+    n = st.slider("Requests", 5, 200, 25, 5)
+    if st.button("Work through the queue", type="primary"):
+        st.session_state.triage = run_inbox(sample_inbox(n))
+        st.session_state.triage_id = st.session_state.get("triage_id", 0) + 1
+    result = st.session_state.get("triage")
+    if not result:
+        return
+    items = result["items"]
+    st.caption(f"{result['total']} requests worked through in {result['seconds']:.2f} s by the offline agent. "
+               "The queue always runs offline here, because a language model would need many calls.")
+    shown = [k for k in OUTCOME_LABELS if result["counts"][k]]
+    now = {k: sum((i["run"].outcome if i["run"] else i["outcome"]) == k for i in items) for k in OUTCOME_LABELS}
+    for col, k in zip(st.columns(len(shown)), shown):
+        col.metric(OUTCOME_LABELS[k], now[k])
+
+    def state(i):
+        if i["run"] and i["run"].proposal and i["run"].proposal["status"] == "RELEASED":
+            return "Released"
+        return OUTCOME_LABELS[i["run"].outcome if i["run"] else i["outcome"]]
+
+    table([{"Request": i["request_id"], "What came in": i["title"], "Result": state(i),
+            "Waiting for": ", ".join(field_label(d.field) for d in i["run"].inbox if d.answer is None) if i["run"] else ""}
+           for i in items])
+    by_id = {i["request_id"]: i for i in items}
+    chosen = st.selectbox("Open a request", list(by_id), format_func=lambda k: f"{k}, {by_id[k]['title']}, {state(by_id[k])}",
+                          key=f"triage {st.session_state.triage_id}")
+    item = by_id[chosen]
+    if item["run"] is None:
+        st.warning(item["explanation"])
+        return
+    with st.expander("What the agent did"):
+        for s in item["run"].steps:
+            st.markdown(f"{s.number}. `{s.tool}`: {s.summary}")
+    show_result_of(item["run"], f"inbox {st.session_state.triage_id} {chosen}")
 
 
 def show_result():
-    if bore_diameter_mm >= min(length_mm, width_mm):
-        st.error("The bore must be smaller than the part's length and width. Reduce the bore diameter.")
-        return
-    if bore_depth_mm > height_mm:
-        st.error(f"The bore can't be deeper than the part ({height_mm:g} mm). Reduce the bore depth.")
+    problem = part_error()
+    if problem:
+        st.error(problem)
         return
 
-    result = derive_variant_record(
-        {
-            "length_mm": length_mm,
-            "width_mm": width_mm,
-            "height_mm": height_mm,
-            "bore_diameter_mm": bore_diameter_mm,
-            "bore_depth_mm": bore_depth_mm,
-            "material_grade": material_grade,
-            "tolerance_class": tolerance_class,
-        }
-    )
+    result = derive_variant_record(part)
     match = f"{result['similarity_score'] * 100:.1f}%"
 
     if result["decision"] == "DUPLICATE_BLOCKED":
@@ -175,7 +314,13 @@ def show_result():
         st.code(payload, language="json")
 
 
-show_result()
+agent_tab, inbox_tab, engine_tab = st.tabs(["Agent", "Agent inbox", "All derived values"])
+with agent_tab:
+    show_agent()
+with inbox_tab:
+    show_inbox()
+with engine_tab:
+    show_result()
 
 st.divider()
 st.subheader("Business impact")

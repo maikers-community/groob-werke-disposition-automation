@@ -242,10 +242,18 @@ def find_parent(new_part: Dict[str, Any], catalogue: List[Dict[str, Any]] = None
 # ---------------------------------------------------------
 # 3-BUCKET DERIVATION & DELTA PRICING
 # ---------------------------------------------------------
-def derive_variant_record(new_part: Dict[str, Any], catalogue: List[Dict[str, Any]] = None) -> Dict[str, Any]:
+def derive_variant_record(new_part: Dict[str, Any], catalogue: List[Dict[str, Any]] = None,
+                          parent_id: str = None, annual_demand: int = None) -> Dict[str, Any]:
+    """parent_id picks another parent than the closest one; annual_demand is a demand a person has confirmed."""
     new_part = validate_part(new_part)
     catalogue = catalogue or CATALOGUE
     status, similarity, parent = find_parent(new_part, catalogue)
+    if parent_id and status != "DUPLICATE_BLOCKED" and parent_id != parent["material_id"]:
+        parent = next((c for c in catalogue if c["material_id"] == parent_id), None)
+        if parent is None:
+            raise ValueError(f"Unknown parent: {parent_id}.")
+        similarity = compute_similarity(new_part, parent)
+        status = "VARIANT_MATCHED" if similarity >= VARIANT_THRESHOLD else "NEW_DESIGN_REQUIRED"
 
     if status == "DUPLICATE_BLOCKED":
         return {"decision": status, "similarity_score": similarity,
@@ -274,6 +282,11 @@ def derive_variant_record(new_part: Dict[str, Any], catalogue: List[Dict[str, An
             break
     cv = round(sum(s * c["demand_cv"] for s, c in comps) / wsum, 2)
     spread = by_demand[-1][1]["annual_demand"] / max(1, by_demand[0][1]["annual_demand"])
+    basis = "weighted median"
+    if annual_demand is not None:
+        if isinstance(annual_demand, bool) or not isinstance(annual_demand, (int, float)) or not annual_demand > 0:
+            raise ValueError("Annual demand must be more than 0.")
+        demand, spread, basis = annual_demand, 1.0, "confirmed by a person"
     plan = _planning(full, demand, cv, parent["procurement_type"])
 
     # --- BUCKET 1: AUTO-INHERIT ---
@@ -307,7 +320,7 @@ def derive_variant_record(new_part: Dict[str, Any], catalogue: List[Dict[str, An
                          f"{min(full['bore_depth_mm'], full['height_mm']) / full['bore_diameter_mm']:.1f}).")
     else:
         reasoning.append(f"No bore: parent's {bore_minutes(parent):.2f} min of bore machining is not needed.")
-    reasoning.append(f"Planning from {len(comps)} comparables: demand {demand}/yr (weighted median), CV {cv} -> "
+    reasoning.append(f"Planning from {len(comps)} comparables: demand {demand}/yr ({basis}), CV {cv} -> "
                      f"MRP {plan['mrp_type']}, lot {plan['lot_size']} {plan['lot_qty']} (EOQ), "
                      f"safety stock {plan['safety_stock']} = 1.65 x sigma x sqrt(LT).")
 

@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>VariantPilot</title>
-<meta name="description" content="Finds the parent of a new part, derives its master data and price, and prepares the SAP proposal.">
+<meta name="description" content="A disposition agent: finds the parent of a new part, derives its master data and price, and asks a person what the data can't answer.">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='6' fill='%231240e0'/><circle cx='16' cy='16' r='9' fill='none' stroke='white' stroke-width='2.5'/><circle cx='16' cy='16' r='3' fill='white'/></svg>">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
@@ -78,6 +78,17 @@ button:disabled{opacity:.5;cursor:not-allowed}
 .tb dt{font-size:13px;color:var(--mut)}.tb dd{margin:0;font-weight:500;overflow-wrap:anywhere;font-size:15px}
 .tb dd.num{font-size:24px;font-weight:600;line-height:1.2}.tb dd small{font:400 13px Inter,sans-serif;color:var(--mut);display:block}
 
+/* agent */
+.agbar{display:flex;align-items:center;gap:8px 14px;flex-wrap:wrap;margin:0 0 18px}.agbar .sm{margin:0}
+.trace{list-style:none;margin:18px 0 0;padding:0;display:grid;gap:8px}
+.trace li{display:grid;grid-template-columns:28px 190px minmax(0,1fr);gap:2px 12px;padding:12px 14px;border:1px solid var(--line);border-radius:10px;align-items:start}
+.trace .n{display:grid;place-items:center;width:24px;height:24px;border-radius:50%;background:var(--okb);color:var(--ok);font-size:13px;font-weight:600}
+.trace .ask .n{background:var(--hub);color:var(--hu)}
+.trace code{line-height:24px}.trace p{margin:0}
+.agend{border:1.5px solid var(--ok);background:var(--okb);border-radius:10px;padding:16px;margin:12px 0 0}
+.agend.wait{border-color:var(--hu);background:var(--hub)}.agend h3{margin:0 0 4px}.agend ul{margin:6px 0 0;padding-left:20px}.agend .rel{margin:14px 0 0}
+.t-new{background:var(--line)}
+
 /* tables */
 .bar{height:8px;background:var(--line);border-radius:4px;overflow:hidden}.bar>i{display:block;height:100%;background:var(--co2)}
 .simc{display:flex;gap:10px;align-items:center}.simc .bar{flex:1}.simc span{width:50px;text-align:right;font-variant-numeric:tabular-nums}
@@ -132,6 +143,7 @@ pre{background:var(--zone);padding:14px;border-radius:8px;max-height:380px;font:
 @media(max-width:1180px){.sheet{grid-template-columns:minmax(0,1fr)}.rev{border-left:0;border-top:1.5px solid var(--ink)}.rev dl{grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:0 16px}.act .fig{display:none}}
 @media(max-width:900px){.two{grid-template-columns:minmax(0,1fr)}
  .top{grid-template-columns:minmax(0,1fr);gap:16px}.top .sheet{order:-1}
+ .trace li{grid-template-columns:28px minmax(0,1fr)}.trace li>div{grid-column:2}
  .form summary{display:flex;justify-content:space-between;align-items:center;min-height:28px;font-weight:600;cursor:pointer}.form summary::after{content:"Edit";color:var(--co2);font-weight:500;font-size:15px}.form[open] summary::after{content:"Close"}.form[open] summary{margin-bottom:12px}.form .hd{display:none}
  body{padding-bottom:calc(var(--bar) + env(safe-area-inset-bottom))}
  .nav{padding-block:5px}html{scroll-padding-top:68px}.dec,.conf{scroll-margin-top:68px}
@@ -150,16 +162,17 @@ pre{background:var(--zone);padding:14px;border-radius:8px;max-height:380px;font:
  .wf .row{grid-template-columns:104px minmax(0,1fr) 76px}.hm{grid-template-columns:66px repeat(4,minmax(0,1fr));font-size:12px}
  #candT tr:nth-child(n+5),#candT td:nth-child(4),#compT td .mut{display:none}
  #compT th,#compT td{padding-inline:4px}}
-@media(prefers-reduced-motion:no-preference){html{scroll-behavior:smooth}.bar>i,.trk i{transition:width .35s,left .35s}button,input,select{transition:border-color .15s,background-color .15s}}
+@media(prefers-reduced-motion:no-preference){html{scroll-behavior:smooth}.trace li{animation:in .25s ease-out}@keyframes in{from{opacity:0;transform:translateY(6px)}}.bar>i,.trk i{transition:width .35s,left .35s}button,input,select{transition:border-color .15s,background-color .15s}}
 @media print{.nav,.form,.chips{display:none}}
 </style></head><body>
-<header class="strip"><h1>VariantPilot: new part to SAP proposal in one pass</h1>
-<p>Describe a new part. VariantPilot finds the part it descends from, derives the master data and price, and asks you only what the data can't answer.</p></header>
-<nav class="nav" aria-label="Steps"><ol class="steps" id="steps"><li><a href="#s-part">Match</a></li><li><a href="#s-master" id="stRec">Record</a></li><li><a href="#s-plan">Plan</a></li><li><a href="#s-price">Price</a></li><li><a href="#s-sap" id="stRel">Release</a></li><li class="x"><a href="#s-roi">Business impact</a></li></ol>
+<header class="strip"><h1>VariantPilot: a disposition agent for new parts</h1>
+<p>Give it a new part. The agent finds the part it descends from, derives the master data and price, and asks you only what the data can't answer. It proposes, you release.</p></header>
+<nav class="nav" aria-label="Steps"><ol class="steps" id="steps"><li><a href="#s-part">Match</a></li><li><a href="#s-master" id="stRec">Record</a></li><li><a href="#s-plan">Plan</a></li><li><a href="#s-price">Price</a></li><li><a href="#s-sap" id="stRel">Release</a></li><li class="x"><a href="#s-inbox">Agent inbox</a></li><li class="x"><a href="#s-roi">Business impact</a></li></ol>
 <div class="act"><div><div class="num fig" id="actP"></div><div class="st" id="actS" role="status"></div></div><button class="pri" id="actB" type="button"></button></div></nav>
 <main>
 <section class="band" id="s-part" data-step>
 <div class="chips" id="presets" role="group" aria-label="Example parts"></div>
+<div class="agbar"><button type="button" class="pri" id="agRun">Run the agent</button><p class="sm mut">See how it works through this part, one tool at a time.</p></div>
 <div class="top">
 <details class="card form" id="fd" open><summary>Part values</summary><form id="f">
 <h3 class="hd">New part</h3><p class="sm mut">Change any value and everything recalculates.</p>
@@ -174,6 +187,9 @@ pre{background:var(--zone);padding:14px;border-radius:8px;max-height:380px;font:
 <div class="draw"><svg id="svg" role="img"></svg><div class="leg"><span><i></i>New part</span><span id="legP"><i class="p"></i>Parent</span></div></div>
 <div class="rev" id="rev"></div><dl class="tb" id="tb"></dl></div>
 </div></section>
+
+<section class="band" id="s-agent" data-step="s-part" hidden><h2 id="agH" tabindex="-1">What the agent did</h2><p class="lead">Each step uses one tool, and every number comes from a tool. This page replays a fixed sequence on your device, without a language model.</p>
+<ol class="trace" id="agT" aria-live="polite"></ol><div id="agE"></div></section>
 
 <section class="band" id="s-parent" data-step="s-part"><h2 id="parH"></h2><p class="lead">Ranked by shape (envelope, bore ratios, depth, hole pattern), not by description or number. Pick another parent if you know better.</p>
 <div class="scroll"><table class="stack" id="candT"></table></div></section>
@@ -194,6 +210,10 @@ pre{background:var(--zone);padding:14px;border-radius:8px;max-height:380px;font:
 <div class="tabs" role="group" aria-label="Format"><button type="button" aria-pressed="true" data-x="json">JSON</button><button type="button" aria-pressed="false" data-x="csv">CSV</button><button id="cpB" type="button">Copy</button><span id="cpS" class="sm mut" role="status" style="align-self:center"></span></div>
 <pre id="out" tabindex="0" aria-label="Proposal data"></pre>
 <p class="note">Demo data only: every part, supplier, price and demand figure is made up.</p></section>
+
+<section class="band" id="s-inbox" data-step><h2 id="inH"></h2><p class="lead">New part requests arrive all day. The agent works through the queue and sorts it, so you only open what needs you. The requests are made up.</p>
+<div class="agbar"><button type="button" class="pri" id="inRun"></button><span class="sm mut" id="inS" role="status"></span></div>
+<div class="tabs" id="inF" role="group" aria-label="Filter requests"></div><table class="stack" id="inT"></table><button class="more" id="inM" type="button"></button></section>
 
 <section class="band" id="s-roi" data-step><h2 id="roiH"></h2><p class="lead">Put in your own baseline. Figures assume 250 working days a year.</p>
 <div class="two"><form class="card" id="roiF"><div class="g2">
@@ -307,7 +327,7 @@ function check(q){const L=FAM[q.fam].L;
  if(q.n>1&&q.fam==='BR'&&(q.A*.84/Math.ceil(q.n/2)<=q.h||q.B*.6<=q.h))return['n',ov];
  if(!(geo(norm({...q})).vol>0))return['n','The bore and holes remove all the material. Use fewer or smaller ones.'];
  return null}
-function edit(){bad=check(raw);document.querySelectorAll('#dims input').forEach(i=>{const on=!!bad&&bad[0]===i.dataset.k;i.setAttribute('aria-invalid',on);on?i.setAttribute('aria-describedby','err'):i.removeAttribute('aria-describedby')});
+function edit(){clearRun();bad=check(raw);document.querySelectorAll('#dims input').forEach(i=>{const on=!!bad&&bad[0]===i.dataset.k;i.setAttribute('aria-invalid',on);on?i.setAttribute('aria-describedby','err'):i.removeAttribute('aria-describedby')});
  $('err').hidden=!bad;$('err').textContent=bad?bad[1]+' The results still show the last valid part.':'';$('sheet').classList.toggle('stale',!!bad);
  if(!bad)p=norm({...raw});run()}
 $('presets').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;cur=+b.dataset.i;raw=PRE[cur][1]();parOv=null;dec={};released=null;full=false;gtab='all';toForm();edit()});
@@ -359,8 +379,8 @@ new ResizeObserver(draw).observe(svg);
 // answers that hand the work to someone else: option index (-1 = last), who, and the SAP fields that stay empty
 const DEFER={low:[1,'manual creation',[]],sup:[-1,'sourcing',['LIFNR']],cap:[1,'process trial',['PLNNR']],ht:[1,'engineering',['HTSPEC']],dem:[2,'planning',['DEMAND','DISMM','DISLS','BSTFE','EISBE','MINBE']],pr:[1,'costing',['STPRS']]};
 const listed=a=>a.length<2?a.join(''):a.slice(0,-1).join(', ')+' and '+a[a.length-1];
-// core
-function run(){
+// core: works out everything about the part p into S0, without touching the page
+function core(){
  const ranked=CAT.map(c=>({c,s:sim(p,c)})).sort((a,b)=>b.s-a.s);
  const dup=ranked.filter(x=>x.s>=0.985&&same(p,x.c)),reuse=!!dup.length&&!!dec.dup&&dec.dup.c===0;
  const par=reuse?dup[0].c:parOv?byM(parOv):dup.length?dup[0].c:ranked[0].c,ps=sim(p,par),twin=!dup.length&&ps>=0.985;
@@ -372,7 +392,7 @@ function run(){
  const ti=TOLS.indexOf(p.tol),ld=p.d?p.t/p.d:0;const D0={};
  if(dup.length)D0.dup={q:`Likely duplicate of ${dup[0].c.matnr}. Create a new number at all?`,why:`Geometry ${f(dup[0].s*100,1)}% identical and same material, tolerance, finish and heat treatment.`,o:[`Reuse ${dup[0].c.matnr}, no new number`,'Create anyway (engineering to justify)']};
  if(ps<0.7)D0.low={q:'No reliable parent. Use the derived values as a starting point?',why:`Best match only ${f(ps*100)}% similar; derivations are extrapolations.`,o:['Use as starting point, review each','Route to full manual creation']};
- if(p.mat!==par.mat){const sups=[...new Set(CAT.filter(c=>c.mat===p.mat).map(c=>c.sup))];D0.sup={q:`Raw material changes ${MATS[par.mat].name} → ${MATS[p.mat].name}. Which supplier?`,why:`Parent supplier ${par.sup} does not deliver this grade. Options are suppliers already used for ${MATS[p.mat].name} in the catalogue.`,o:[...sups.slice(0,2),'New supplier, trigger sourcing']}}
+ if(p.mat!==par.mat){const sups=[...new Set(CAT.filter(c=>c.mat===p.mat).map(c=>c.sup))];D0.sup={q:`Raw material changes ${MATS[par.mat].name} → ${MATS[p.mat].name}. Which supplier?`,why:`${MATS[p.mat].sup.includes(par.sup)?`Parent supplier ${par.sup} also delivers this grade, but nobody has confirmed it for this part.`:`Parent supplier ${par.sup} does not deliver this grade.`} Options are suppliers already used for ${MATS[p.mat].name} in the catalogue.`,o:[...sups.slice(0,2),'New supplier, trigger sourcing']}}
  const capable=p.d>0?CAT.some(c=>c.mat===p.mat&&TOLS.indexOf(c.tol)>=ti&&c.d>0&&c.t/c.d>=ld*0.7):true;
  if(!capable&&ti>=2)D0.cap={q:`${p.tol} at bore depth ${f(ld,1)}×Ø in ${MATS[p.mat].name} has never been made here. Release routing?`,why:'No catalogue part combines this material, tolerance and depth ratio, so process capability is unproven.',o:['Release with honing + 100% CMM','Request process trial first']};
  if(p.ht&&!par.ht)D0.ht={q:'Heat treatment added. Which specification?',why:'Parent is not heat treated; hardness spec cannot be derived.',o:['Q&T 28–34 HRC (as 42CrMo4 parts)','Engineering to specify']};
@@ -430,8 +450,8 @@ function run(){
  const hold=Object.keys(D0).filter(k=>dec[k]&&DEFER[k]&&dec[k].c===(DEFER[k][0]<0?D0[k].o.length-1:DEFER[k][0])).map(k=>({who:DEFER[k][1],f:DEFER[k][2]}));
  for(const h of hold){const v=`Waiting on ${h.who}`;rows.forEach(x=>{if(h.f.includes(x.fl)){x.v=v;x.wait=true}});plR.forEach(x=>{if(h.f.includes(x[1]))x[3]=v})}
  const decN=Object.keys(D0).length,okN=Object.keys(D0).filter(k=>dec[k]).length;
- S0={ranked,par,ps,dup,twin,comps,D,cvm,pl,cn,cp,mk,deltas,price,naive,D0,rows,plR,reuse,nm,decN,okN,ld,ti,spread,hold};
- render()}
+ S0={ranked,par,ps,dup,twin,comps,D,cvm,pl,cn,cp,mk,deltas,price,naive,D0,rows,plR,reuse,nm,decN,okN,ld,ti,spread,hold}}
+const run=()=>{core();render()};
 const pct=(a,b)=>{const x=(a/b-1)*100;return Math.abs(x)<.05?'same as parent':`${f(Math.abs(x),1)}% ${x>0?'above':'below'} parent`};
 const GN={carry:'Carried',derive:'Derived',human:'Needs you'};
 function setTable(el,head,rows){el.innerHTML='<thead><tr>'+head.map(h=>`<th${h[1]?' class="r"':''}${h[2]?` style="width:${h[2]}"`:''}>${h[0]}</th>`).join('')+'</tr></thead><tbody>'+rows.map(([c,tds])=>`<tr class="${c}">`+tds.map((t,i)=>`<td data-l="${head[i][0].replace(/<[^>]+>/g,'')}" class="${head[i][1]?'r ':''}${head[i][3]||''}">${t}</td>`).join('')+'</tr>').join('')+'</tbody>'}
@@ -488,7 +508,7 @@ function render(){const s=S0,par=s.par,open=s.decN-s.okN;
  s.relL=s.reuse?'Confirm reuse':s.hold.length?'Put on hold':'Release proposal';const who=listed(s.hold.map(h=>h.who));
  $('relBox').innerHTML=released?`<div class="conf${s.hold.length?' wait':''}" id="conf" tabindex="-1"><div class="sm">${s.hold.length?`On hold, waiting on ${who}`:s.reuse?`Reuse of ${esc(par.matnr)} confirmed`:'Released, ready for upload to SAP'}</div><div class="num">${esc(released)}</div><div class="sm">${s.reuse?`No new number was created. ${esc(par.matnr)} stays at ${eur(s.price)}.`:`${esc(s.nm)}, ${esc(row('MAKTX'))}${s.hold.some(h=>h.who==='costing')?'':', '+eur(s.price)}${s.hold.length?'. Not ready for SAP yet. Fields that are still waiting stay empty in the files.':''}`}</div><div class="rel"><button type="button" class="pri" data-dl="json">Download JSON</button><button type="button" data-dl="csv">Download CSV</button></div></div>`
   :`<div class="rel"><button type="button" class="pri" id="relB">${s.relL}</button><span class="sm" ${bad||open?'style="color:var(--hu)"':''}>${bad?'Fix the part values first.':open?`${open} decision${open>1?'s':''} still open. <a href="#s-master" style="color:inherit">Go to decisions</a>`:s.hold.length?`Your answers pass this on to ${who}. It can't go to SAP until that is done.`:'All decisions are made.'}</span></div>`;
- action();out()}
+ action();agentEnd();out()}
 // files carry plain values: real numbers, SAP codes without their explanation, and null for anything not settled
 const NUMF=new Set(['VOLUM','NTGEW','BRGEW','VGW01','VGW02','DEMAND','BSTFE','EISBE','MINBE','DZEIT','STPRS']);
 const plain=(fl,v)=>v==='open'||v==='—'?null:NUMF.has(fl)?+String(v).replace(/,/g,''):fl==='DISLS'||fl==='BESKZ'?String(v).split(' ')[0]:v;
@@ -507,7 +527,7 @@ function release(){if(bad||S0.decN>S0.okN||released)return;released='VP-'+(d=>St
 document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const d=b.dataset;
  if(d.d){dec[d.d]={c:+d.c};released=null;run();document.querySelector(`[data-d="${d.d}"][data-c="${d.c}"]`)?.focus({preventScroll:true})}
  else if(d.g){gtab=d.g;full=false;render();document.querySelector(`[data-g="${d.g}"]`).focus({preventScroll:true})}
- else if(d.m){parOv=d.m;dec={};released=null;run();go($('s-part'),$('actB'))}
+ else if(d.m){clearRun();parOv=d.m;dec={};released=null;run();go($('s-part'),$('actB'))}
  else if(d.x){outFmt=d.x;document.querySelectorAll('[data-x]').forEach(x=>x.setAttribute('aria-pressed',x===b));out()}
  else if(d.dl)save(d.dl);
  else if(b.id==='more'){full=!full;render()}
@@ -516,6 +536,60 @@ document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)r
   else if(S0.decN>S0.okN){const o=document.querySelector('.dec:not(.done)');go(o,o.querySelector('button'))}
   else if(released)go($('conf'));else release()}
  else if(b.id==='cpB'){const no=()=>{getSelection().selectAllChildren($('out'));$('cpS').textContent='Copy was blocked. The text is selected, copy it from there.'};navigator.clipboard?navigator.clipboard.writeText($('out').textContent).then(()=>{$('cpS').textContent='Copied'},no):no()}});
+// agent: the same tools in the same order as agent.py, replayed for the part on screen
+const calm=matchMedia('(prefers-reduced-motion:reduce)'),wait=ms=>new Promise(r=>setTimeout(r,ms));
+let runNo=0,agDone=false;
+const many=(n,w)=>`${n} ${w}${n===1?'':'s'}`;
+function plan(){const s=S0,par=s.par,top=s.ranked[0],st=[],add=(tool,why,res,ask)=>st.push({tool,why,res,ask});
+ add('search_similar_parts','I start by looking for existing parts with a similar shape.',`Searched ${CAT.length} parts. Closest: ${top.c.matnr} (${top.c.maktx}), ${f(top.s*100,1)}% similar.`);
+ if(s.dup.length){const d=s.dup[0];add('check_duplicate','Before deriving anything, I check whether this part already exists.',`Duplicate of ${d.c.matnr}, ${f(d.s*100,1)}% identical with the same material, tolerance, finish and heat treatment.`);
+  add('request_human_decision','I recommend reusing that number. Creating another one anyway is for a person to decide.','The question is in your inbox.',1);return st}
+ add('check_duplicate','Before deriving anything, I check whether this part already exists.','No duplicate found.');
+ if(s.ps<.7){add('request_human_decision',`The parent ${par.matnr} is only ${f(s.ps*100,1)}% similar, and I need 70%. I don't derive a record from that on my own.`,'The question is in your inbox.',1);return st}
+ const n=g=>s.rows.filter(x=>x.g===g).length;
+ add('derive_master_record',par===top.c?`It is new, and ${par.matnr} is similar enough to be its parent. I derive the master data from it.`:`You chose ${par.matnr} as the parent. I derive the master data from it.`,`${many(n('carry'),'field')} carried over, ${n('derive')} derived, ${s.decN?many(s.decN,'decision')+' for a person':'nothing left for a person'}.`);
+ add('propose_planning','Next I plan it from how comparable parts behave, not from the parent alone.',`MRP type ${s.pl.mrp}, ${s.pl.lot==='FX'?'lots of '+f(s.pl.Q):'lot-for-lot'}, lead time ${s.pl.lt} days, safety stock ${f(s.pl.ss)}.${s.D0.dem?' Provisional until the demand is confirmed.':''}`);
+ add('price_variant','Now I price the differences from the parent.',`${eur(s.price)}, ${pct(s.price,par.price)} (${eur(par.price)}).`);
+ for(const d of Object.values(s.D0))add('request_human_decision',d.why,`Asked: ${d.q}`,1);
+ add('build_sap_proposal',s.decN?'My questions are in the inbox. I build the proposal and leave those fields open.':'Every field is settled, so I build the proposal.',s.decN?'Proposal built. It stays on hold until you have decided.':'Proposal built as a draft. A person can release it.');
+ return st}
+function clearRun(){runNo++;agDone=false;$('s-agent').hidden=true;$('agT').innerHTML='';$('agE').innerHTML='';$('agRun').disabled=false}
+async function runAgent(){if(bad){go($('fd'),$('d_'+bad[0]));return}
+ clearRun();dec={};released=null;run();const me=runNo,st=plan();$('s-agent').hidden=false;$('agRun').disabled=true;go($('s-agent'),$('agH'));
+ for(let i=0;i<st.length;i++){await wait(calm.matches?0:i?650:350);if(me!==runNo)return;const x=st[i];
+  $('agT').insertAdjacentHTML('beforeend',`<li class="${x.ask?'ask':''}"><span class="n">${i+1}</span><code>${x.tool}</code><div><p>${esc(x.why)}</p><p class="mut sm">${esc(x.res)}</p></div></li>`)}
+ await wait(calm.matches?0:400);if(me!==runNo)return;agDone=true;$('agRun').disabled=false;agentEnd()}
+// the closing box follows the answers given further down
+function agentEnd(){if(!agDone)return;const s=S0,open=Object.entries(s.D0).filter(([k])=>!dec[k]).map(x=>x[1]),w=open.length||s.hold.length,gate=!dec.dup&&s.D0.dup||!dec.low&&s.D0.low,ask=gate?[gate]:open,more=open.length-ask.length;
+ const t=released?['The proposal is closed',`${released} was ${s.hold.length?'put on hold':s.reuse?'confirmed as a reuse':'released'} by you, not by the agent.`]:open.length?[`${many(ask.length,'decision')} need${ask.length===1?'s':''} you`,'The agent stops here, because it can\'t decide this for you.'+(more?` If you go ahead anyway, ${many(more,'more question')} follow${more===1?'s':''}.`:'')]:s.hold.length?['Your answers pass this on',`Waiting on ${listed(s.hold.map(h=>h.who))}.`]:['Nothing is open','The agent can\'t release the proposal. That is up to you.'];
+ $('agE').innerHTML=`<div class="agend${w?' wait':''}"><h3>${esc(t[0])}</h3><p class="sm" style="margin:0">${esc(t[1])}</p>${open.length?`<ul>${ask.map(d=>`<li>${esc(d.q)}</li>`).join('')}</ul>`:''}<div class="rel"><button type="button" class="pri" id="agGo">${open.length?'Go to the decisions':'Go to the proposal'}</button></div></div>`}
+// agent inbox: 25 made-up requests from catalogue parts, sorted with the same engine
+const KIND=[['Checked in again',c=>({})],['Changed length',c=>({C:Math.round(c.C*pick([.9,1.1,1.15]))})],['Larger bore',c=>c.d?{d:c.d+pick([2,3])}:null],['Different material',c=>({mat:pick(MK.filter(m=>m!==c.mat)),ht:0})],['Changed length',c=>({C:Math.round(c.C*1.08)})],['Tighter tolerance',c=>c.tol==='IT6'?null:{tol:'IT6',C:c.C+2}],['Larger outer size',c=>({A:Math.round(c.A*1.07)})],['New kind of part',c=>c.fam==='BR'?{A:pick([420,480,520]),B:pick([35,40]),C:30,d:0,t:0,n:pick([8,12]),h:17}:null]];
+const REQ=[];for(let guard=0;REQ.length<25&&guard<2000;guard++){const k=KIND[REQ.length%KIND.length],c=pick(CAT),m=k[1](c);if(!m)continue;const q=P(c.matnr,()=>m);if(!check(q))REQ.push({id:'REQ-'+String(REQ.length+1).padStart(3,'0'),what:k[0],q,r:null})}
+const RN={dup:['Duplicate blocked','t-human'],ready:['Ready to release','t-ok'],person:['Waiting on you','t-human'],design:['New design','t-carry']};
+function triage(q){const keep=[p,parOv,dec,S0];p=q;parOv=null;dec={};core();const s=S0;[p,parOv,dec,S0]=keep;
+ const why=Object.values(s.D0).map(d=>d.q);
+ return s.dup.length?{k:'dup',t:`Already exists as ${s.dup[0].c.matnr}`}:s.ps<.7?{k:'design',t:`Closest part is only ${f(s.ps*100)}% similar`}:s.decN?{k:'person',t:why.join(' ')}:{k:'ready',t:`Variant of ${s.par.matnr}, ${eur(s.price)}`}}
+let inG='all',inAll=false,inBusy=false;
+function inbox(){const done=REQ.filter(x=>x.r),n=k=>done.filter(x=>x.r.k===k).length,fin=done.length===REQ.length;
+ $('inH').textContent=fin?`${REQ.length} requests sorted, ${n('person')} need your decision`:`${REQ.length} new part requests are waiting`;
+ $('inRun').textContent=fin?'Run again':'Run the agent on all '+REQ.length;$('inRun').disabled=inBusy;
+ $('inS').textContent=inBusy?`${done.length} of ${REQ.length} done`:fin?'Nothing was released. That stays with you.':'';
+ $('inF').hidden=!fin;$('inF').innerHTML=[['all','All',REQ.length],...Object.keys(RN).map(k=>[k,RN[k][0],n(k)])].map(([k,l,c])=>`<button type="button" data-in="${k}" aria-pressed="${inG===k}">${l} (${c})</button>`).join('');
+ const vis=REQ.map((x,i)=>({x,i})).filter(({x})=>inG==='all'||x.r&&x.r.k===inG),few=small.matches?5:10;
+ setTable($('inT'),[['Request',0,0,'t'],['What came in'],['Part'],['Result'],['Why',0,'34%'],['<span class="mut">Open</span>']],vis.slice(0,inAll?vis.length:few).map(({x,i})=>['',[x.id,esc(x.what),esc(desc(x.q)),x.r?`<span class="tag ${RN[x.r.k][1]}">${RN[x.r.k][0]}</span>`:'<span class="tag t-new">New</span>',x.r?`<span class="why">${esc(x.r.t)}</span>`:'',`<button type="button" data-rq="${i}" aria-label="Open ${x.id}">Open</button>`]]));
+ $('inM').hidden=vis.length<=few;$('inM').textContent=inAll?'Show fewer requests':`Show all ${vis.length} requests`;$('inM').setAttribute('aria-expanded',inAll)}
+async function runInbox(){if(inBusy)return;inBusy=true;inG='all';REQ.forEach(x=>x.r=null);inbox();
+ for(const x of REQ){await wait(calm.matches?0:70);x.r=triage(x.q);inbox()}
+ inBusy=false;inbox()}
+document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const d=b.dataset;
+ if(b.id==='agRun')runAgent();
+ else if(b.id==='agGo'){const o=document.querySelector('.dec:not(.done)');if(o)go(o,o.querySelector('button'));else go(released?$('conf'):$('s-sap'),released?$('conf'):$('relB'))}
+ else if(b.id==='inRun')runInbox();
+ else if(b.id==='inM'){inAll=!inAll;inbox()}
+ else if(d.in){inG=d.in;inAll=false;inbox();document.querySelector(`[data-in="${d.in}"]`).focus({preventScroll:true})}
+ else if(d.rq){cur=-1;raw={...REQ[+d.rq].q};parOv=null;dec={};released=null;full=false;gtab='all';toForm();edit();go($('s-part'),$('agRun'))}});
+small.addEventListener('change',inbox);
 // current step follows the scroll position
 const secs=[...document.querySelectorAll('[data-step]')];let tick=0;
 function spy(){tick=0;let on=secs[0];for(const s of secs)if(s.getBoundingClientRect().top<innerHeight*.35)on=s;if(innerHeight+scrollY>=document.documentElement.scrollHeight-4)on=secs[secs.length-1];
@@ -527,6 +601,6 @@ function roi(){const v=id=>Math.max(0,+$(id).value||0),yr=v('r_n')*250,dups=Math
  $('roiH').textContent=`About ${big(lab+dc)} a year with these inputs`;
  $('roiK').innerHTML=[['Duplicate numbers avoided a year',f(dups),`${big(dc)} less maintenance, stock and purchasing`],['Hours saved a year',f(hrs),`${big(lab)} of master data and quoting work`],['Quote time',`${nn(v('r_q'))} days to minutes`,'The price is calculated when the request comes in']].map(x=>`<div class="k"><div class="sm mut">${x[0]}</div><div class="num">${x[1]}</div><div class="sm">${x[2]}</div></div>`).join('')}
 $('roiF').addEventListener('input',roi);roi();
-toForm();edit();spy();
+toForm();edit();inbox();spy();
 }
 </script></body></html>
