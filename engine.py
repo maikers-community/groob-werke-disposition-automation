@@ -66,9 +66,34 @@ def _short(grade: str) -> str:
     return grade.replace("STEEL-", "")
 
 
+def validate_part(part: Dict[str, Any]) -> Dict[str, Any]:
+    """Return the part ready for the engine, or raise ValueError saying what to fix. Bore 0 means no bore."""
+    for key, name in (("length_mm", "Length"), ("width_mm", "Width"), ("height_mm", "Height"),
+                      ("bore_diameter_mm", "Bore diameter"), ("bore_depth_mm", "Bore depth")):
+        value = part.get(key)
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+            raise ValueError(f"{name} must be a number.")
+        if key.startswith("bore"):
+            if value < 0:
+                raise ValueError(f"{name} can't be negative.")
+        elif value <= 0:
+            raise ValueError(f"{name} must be more than 0 mm.")
+    if part.get("material_grade") not in MATERIAL_PROPS:
+        raise ValueError(f"Unknown material grade: {part.get('material_grade')}.")
+    if part.get("tolerance_class") not in TOLERANCE_MULTIPLIER:
+        raise ValueError(f"Unknown tolerance class: {part.get('tolerance_class')}.")
+    if part["bore_diameter_mm"] == 0:
+        return {**part, "bore_depth_mm": 0.0}
+    if part["bore_depth_mm"] == 0:
+        raise ValueError("Give the bore a depth, or set the bore diameter to 0.")
+    if part["bore_diameter_mm"] >= min(part["length_mm"], part["width_mm"]):
+        raise ValueError("The bore must be smaller than the part's length and width.")
+    return part
+
+
 def _describe(family: str, p: Dict[str, Any]) -> str:
     return (f"{family} {_short(p['material_grade'])} {p['length_mm']:.0f}x{p['width_mm']:.0f}x"
-            f"{p['height_mm']:.0f} BORE{p['bore_diameter_mm']:.0f}")[:40]
+            f"{p['height_mm']:.0f}" + (f" BORE{p['bore_diameter_mm']:.0f}" if p["bore_diameter_mm"] else ""))[:40]
 
 
 def _build_catalogue() -> List[Dict[str, Any]]:
@@ -218,6 +243,7 @@ def find_parent(new_part: Dict[str, Any], catalogue: List[Dict[str, Any]] = None
 # 3-BUCKET DERIVATION & DELTA PRICING
 # ---------------------------------------------------------
 def derive_variant_record(new_part: Dict[str, Any], catalogue: List[Dict[str, Any]] = None) -> Dict[str, Any]:
+    new_part = validate_part(new_part)
     catalogue = catalogue or CATALOGUE
     status, similarity, parent = find_parent(new_part, catalogue)
 
@@ -275,9 +301,12 @@ def derive_variant_record(new_part: Dict[str, Any], catalogue: List[Dict[str, An
     price = round(max(1.0, parent["base_price_eur"] + sum(deltas.values())), 2)
     reasoning.append(f"Price {price:.2f} EUR = parent {parent['base_price_eur']:.2f} + cost deltas x parent's realised "
                      f"markup {markup:.2f}: " + ", ".join(f"{k} {v:+.2f}" for k, v in deltas.items()) + ".")
-    reasoning.append(f"Bore: {bore_minutes(full):.2f} min vs parent {bore_minutes(parent):.2f} min "
-                     f"({new_part['material_grade']} @ {new_part['tolerance_class']}, depth/D "
-                     f"{min(full['bore_depth_mm'], full['height_mm']) / full['bore_diameter_mm']:.1f}).")
+    if full["bore_diameter_mm"]:
+        reasoning.append(f"Bore: {bore_minutes(full):.2f} min vs parent {bore_minutes(parent):.2f} min "
+                         f"({new_part['material_grade']} @ {new_part['tolerance_class']}, depth/D "
+                         f"{min(full['bore_depth_mm'], full['height_mm']) / full['bore_diameter_mm']:.1f}).")
+    else:
+        reasoning.append(f"No bore: parent's {bore_minutes(parent):.2f} min of bore machining is not needed.")
     reasoning.append(f"Planning from {len(comps)} comparables: demand {demand}/yr (weighted median), CV {cv} -> "
                      f"MRP {plan['mrp_type']}, lot {plan['lot_size']} {plan['lot_qty']} (EOQ), "
                      f"safety stock {plan['safety_stock']} = 1.65 x sigma x sqrt(LT).")

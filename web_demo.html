@@ -121,6 +121,7 @@ code{font:13px ui-monospace,Menlo,monospace;overflow-wrap:anywhere}
 /* release */
 .rel{display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin:16px 0}
 .conf{border:1.5px solid var(--ok);background:var(--okb);border-radius:10px;padding:18px;margin:16px 0;scroll-margin-top:84px}
+.conf.wait{border-color:var(--hu);background:var(--hub)}
 .conf .num{font-size:clamp(22px,3vw,30px);font-weight:600;line-height:1.2;margin:2px 0 6px}
 .conf .rel{margin:14px 0 0}
 pre{background:var(--zone);padding:14px;border-radius:8px;max-height:380px;font:13px/1.5 ui-monospace,Menlo,monospace;overflow:auto;margin:0}
@@ -355,6 +356,9 @@ function draw(){const W=svg.clientWidth,H=svg.clientHeight;if(!W||!S0.par)return
  svg.innerHTML=out;$('legP').hidden=!g;
  svg.setAttribute('aria-label',`Drawing of the new ${FAM[p.fam].n.toLowerCase()}, ${desc(p)}${g?`, over its parent ${par.matnr}`:''}`)}
 new ResizeObserver(draw).observe(svg);
+// answers that hand the work to someone else: option index (-1 = last), who, and the SAP fields that stay empty
+const DEFER={low:[1,'manual creation',[]],sup:[-1,'sourcing',['LIFNR']],cap:[1,'process trial',['PLNNR']],ht:[1,'engineering',['HTSPEC']],dem:[2,'planning',['DEMAND','DISMM','DISLS','BSTFE','EISBE','MINBE']],pr:[1,'costing',['STPRS']]};
+const listed=a=>a.length<2?a.join(''):a.slice(0,-1).join(', ')+' and '+a[a.length-1];
 // core
 function run(){
  const ranked=CAT.map(c=>({c,s:sim(p,c)})).sort((a,b)=>b.s-a.s);
@@ -417,14 +421,16 @@ function run(){
  ['MARC','EISBE','Safety stock',f(pl.ss),f(par.pl.ss),`1.65 × σ ${f(D/12*cvm,1)}/month × √(${pl.lt}/21 LT months)`],
  ['MARC','MINBE','Reorder point',pl.minbe?f(pl.minbe):'—',par.pl.minbe?f(par.pl.minbe):'—','Daily demand × lead time + safety stock (VB only)'],
  ['MARC','DZEIT','In-house production days',String(pl.lt),String(par.pl.lt),`Raw ${M.lt} d + queue 4 d + run ${Math.ceil((cn.setupMin+pl.Q*cn.machMin)/450)} d${p.ht?' + heat treat 6 d':''}`]];
- if(D0.dem)r('ZPLAN','DEMAND','Annual demand pcs',dec.dem?(dec.dem.c===2?'planner':f(D)):'open',f(par.D),'human','See decision');
+ if(D0.dem)r('ZPLAN','DEMAND','Annual demand pcs',dec.dem?f(D):'open',f(par.D),'human','See decision');
  else r('ZPLAN','DEMAND','Annual demand pcs',f(D),f(par.D),'derive',`Similarity-weighted median of ${comps.length} comparables`);
  plR.forEach(x=>r(x[0],x[1],x[2],x[3],x[4],'derive',x[5]));
- r('MBEW','STPRS','Standard price €',dec.pr&&dec.pr.c===1?'costing':f(price,2),f(par.price,2),D0.pr?'human':'derive',`Parent ${eur(par.price)} + Δcost × realised markup ${f(mk,2)}`);
+ r('MBEW','STPRS','Standard price €',f(price,2),f(par.price,2),D0.pr?'human':'derive',`Parent ${eur(par.price)} + Δcost × realised markup ${f(mk,2)}`);
  r('MBEW','VPRSV','Price control','S','S','carry','Unchanged');
  if(reuse){rows.forEach(x=>{x.v=x.pv;x.g='carry';x.w='Existing record, unchanged'});plR.forEach(x=>{x[3]=x[4];x[5]='Existing record, unchanged'});pl=par.pl;price=par.price;deltas=[]}
+ const hold=Object.keys(D0).filter(k=>dec[k]&&DEFER[k]&&dec[k].c===(DEFER[k][0]<0?D0[k].o.length-1:DEFER[k][0])).map(k=>({who:DEFER[k][1],f:DEFER[k][2]}));
+ for(const h of hold){const v=`Waiting on ${h.who}`;rows.forEach(x=>{if(h.f.includes(x.fl)){x.v=v;x.wait=true}});plR.forEach(x=>{if(h.f.includes(x[1]))x[3]=v})}
  const decN=Object.keys(D0).length,okN=Object.keys(D0).filter(k=>dec[k]).length;
- S0={ranked,par,ps,dup,twin,comps,D,cvm,pl,cn,cp,mk,deltas,price,naive,D0,rows,plR,reuse,nm,decN,okN,ld,ti,spread};
+ S0={ranked,par,ps,dup,twin,comps,D,cvm,pl,cn,cp,mk,deltas,price,naive,D0,rows,plR,reuse,nm,decN,okN,ld,ti,spread,hold};
  render()}
 const pct=(a,b)=>{const x=(a/b-1)*100;return Math.abs(x)<.05?'same as parent':`${f(Math.abs(x),1)}% ${x>0?'above':'below'} parent`};
 const GN={carry:'Carried',derive:'Derived',human:'Needs you'};
@@ -436,10 +442,10 @@ function changes(par){par=facing(par);if(p.fam!==par.fam)return[['Family',FAM[pa
  if(p.mat!==par.mat)c.push(['Material',MATS[par.mat].name,MATS[p.mat].name]);if(p.tol!==par.tol)c.push(['Bore tolerance',par.tol,p.tol]);
  if(p.ra!==par.ra)c.push(['Finish Ra',par.ra,p.ra]);if(p.ht!==par.ht)c.push(['Heat treatment',par.ht?'Q&T':'None',p.ht?'Q&T':'None']);return c}
 function action(){const s=S0,open=s.decN-s.okN,a=$('actS'),b=$('actB');$('actP').textContent=eur(s.price);
- a.className='st '+(bad||open?'hu':released?'ok':'');
- a.textContent=bad?'Check the part values':open?`${open} decision${open>1?'s':''} open`:released?(s.reuse?'Reuse confirmed':'Released'):'Ready to release';
+ a.className='st '+(bad||open||s.hold.length?'hu':released?'ok':'');
+ a.textContent=bad?'Check the part values':open?`${open} decision${open>1?'s':''} open`:s.hold.length?(released?'On hold':`Waiting on ${s.hold.length>1?s.hold.length+' teams':s.hold[0].who}`):released?(s.reuse?'Reuse confirmed':'Released'):'Ready to release';
  b.textContent=bad?'Fix part values':open?'Next decision':released?'View proposal':s.relL;
- const rec=$('stRec');rec.className=open?'todo':'done';rec.setAttribute('aria-label',open?`Record, ${open} decision${open>1?'s':''} open`:'Record, complete');$('stRel').className=released?'done':'';
+ const rec=$('stRec');rec.className=open?'todo':'done';rec.setAttribute('aria-label',open?`Record, ${open} decision${open>1?'s':''} open`:'Record, complete');$('stRel').className=released?(s.hold.length?'todo':'done'):'';
  const rb=$('relB');if(rb)rb.disabled=open>0||!!bad}
 function render(){const s=S0,par=s.par,open=s.decN-s.okN;
  const cnt={carry:0,derive:0,human:0};s.rows.forEach(x=>cnt[x.g]++);
@@ -464,7 +470,7 @@ function render(){const s=S0,par=s.par,open=s.decN-s.okN;
  setTable($('masT'),[['Attribute',0,0,'t'],['Proposed'],['Parent'],['Source'],['Reasoning',0,'34%'],['SAP field']],vis.slice(0,lim).map(x=>['',[esc(x.l),`<b>${esc(x.v==='open'?'Decision open':x.v)}</b>`,`<span class="mut">${esc(x.pv)}</span>`,`<span class="tag t-${x.g}">${GN[x.g]}</span>`,`<span class="why">${esc(x.w)}</span>`,`<code>${esc(x.tb)}-${esc(x.fl)}</code>`]]));
  $('more').hidden=vis.length<=few;$('more').textContent=full?'Show fewer fields':`Show all ${vis.length} fields`;$('more').setAttribute('aria-expanded',full);
  // planning
- $('plH').textContent=s.reuse?`Planning stays as it is for ${par.matnr}`:`${s.pl.mrp==='VB'?'Reorder point planning':'MRP'}, ${s.pl.lot==='FX'?'lots of '+f(s.pl.Q):'lot-for-lot'}, ${s.pl.lt} days lead time`;
+ $('plH').textContent=s.reuse?`Planning stays as it is for ${par.matnr}`:s.hold.some(h=>h.who==='planning')?'Planning waits for the annual demand':`${s.pl.mrp==='VB'?'Reorder point planning':'MRP'}, ${s.pl.lot==='FX'?'lots of '+f(s.pl.Q):'lot-for-lot'}, ${s.pl.lt} days lead time`;
  setTable($('compT'),[['Part'],['Match',1],['Demand a year',1],['Lot size',1],['Lead time',1]],s.comps.map(x=>['',[`${esc(x.c.matnr)}<div class="sm mut">${esc(x.c.maktx)}</div>`,f(x.s*100)+'%',f(x.c.D),x.c.pl.lot==='FX'?f(x.c.pl.Q):'EX',x.c.pl.lt+' d']]));
  const dr=s.rows.find(x=>x.fl==='DEMAND');
  setTable($('plT'),[['Parameter',0,0,'t'],['Proposed'],['Parent'],['Reasoning',0,'46%']],[[0,0,dr.l,dr.v,dr.pv,s.D0.dem?`Comparable parts differ by a factor of ${f(s.spread,1)}, so a person decides`:dr.w],...s.plR].map(x=>['',[esc(x[2]),`<b>${esc(x[3]==='open'?'Decision open':x[3])}</b>`,`<span class="mut">${esc(x[4])}</span>`,`<span class="why">${esc(x[5])}</span>`]]));
@@ -479,16 +485,20 @@ function render(){const s=S0,par=s.par,open=s.decN-s.okN;
  MK.forEach((m,mi)=>{hm.push(`<div class="l">${esc(MATS[m].name.replace('EN ','').split(' ')[0])}</div>`);TOLS.forEach((t,ti)=>{const x=vals[mi][ti],a=(x-hn)/(hx-hn||1);hm.push(`<div class="${m===p.mat&&t===p.tol?'cur':''}" style="background:color-mix(in srgb,var(--co) ${Math.round(6+a*88)}%,var(--bg));${a>.45?'color:#fff':''}">${eur(x)}</div>`)})});
  $('hm').innerHTML=hm.join('')+`<div class="f sm mut">${p.d?'':'This part has no bore, so this shows an example: '}Ø${nn(bd)} × ${nn(bt)} mm. The dearest combination costs ${f(hx/hn,1)} times the cheapest.</div>`;
  // release
- s.relL=s.reuse?'Confirm reuse':'Release proposal';
- $('relBox').innerHTML=released?`<div class="conf" id="conf" tabindex="-1"><div class="sm">${s.reuse?`Reuse of ${esc(par.matnr)} confirmed`:'Released, ready for upload to SAP'}</div><div class="num">${esc(released)}</div><div class="sm">${s.reuse?`No new number was created. ${esc(par.matnr)} stays at ${eur(s.price)}.`:`${esc(s.nm)}, ${esc(row('MAKTX'))}, ${dec.pr&&dec.pr.c===1?'price with costing for review':eur(s.price)}`}</div><div class="rel"><button type="button" class="pri" data-dl="json">Download JSON</button><button type="button" data-dl="csv">Download CSV</button></div></div>`
-  :`<div class="rel"><button type="button" class="pri" id="relB">${s.relL}</button><span class="sm" ${bad||open?'style="color:var(--hu)"':''}>${bad?'Fix the part values first.':open?`${open} decision${open>1?'s':''} still open. <a href="#s-master" style="color:inherit">Go to decisions</a>`:'All decisions are made.'}</span></div>`;
+ s.relL=s.reuse?'Confirm reuse':s.hold.length?'Put on hold':'Release proposal';const who=listed(s.hold.map(h=>h.who));
+ $('relBox').innerHTML=released?`<div class="conf${s.hold.length?' wait':''}" id="conf" tabindex="-1"><div class="sm">${s.hold.length?`On hold, waiting on ${who}`:s.reuse?`Reuse of ${esc(par.matnr)} confirmed`:'Released, ready for upload to SAP'}</div><div class="num">${esc(released)}</div><div class="sm">${s.reuse?`No new number was created. ${esc(par.matnr)} stays at ${eur(s.price)}.`:`${esc(s.nm)}, ${esc(row('MAKTX'))}${s.hold.some(h=>h.who==='costing')?'':', '+eur(s.price)}${s.hold.length?'. Not ready for SAP yet. Fields that are still waiting stay empty in the files.':''}`}</div><div class="rel"><button type="button" class="pri" data-dl="json">Download JSON</button><button type="button" data-dl="csv">Download CSV</button></div></div>`
+  :`<div class="rel"><button type="button" class="pri" id="relB">${s.relL}</button><span class="sm" ${bad||open?'style="color:var(--hu)"':''}>${bad?'Fix the part values first.':open?`${open} decision${open>1?'s':''} still open. <a href="#s-master" style="color:inherit">Go to decisions</a>`:s.hold.length?`Your answers pass this on to ${who}. It can't go to SAP until that is done.`:'All decisions are made.'}</span></div>`;
  action();out()}
-function payload(){const s=S0,seg={};s.rows.forEach(x=>{(seg[x.tb]=seg[x.tb]||{})[x.fl]=x.v});
- return{proposal_id:released||'DRAFT',status:released?'RELEASED_FOR_UPLOAD':'DRAFT',action:s.reuse?'REUSE_EXISTING':dec.low&&dec.low.c===1?'ROUTE_TO_MANUAL_CREATION':'CREATE',parent:{matnr:s.par.matnr,geometric_similarity:+s.ps.toFixed(4)},
+// files carry plain values: real numbers, SAP codes without their explanation, and null for anything not settled
+const NUMF=new Set(['VOLUM','NTGEW','BRGEW','VGW01','VGW02','DEMAND','BSTFE','EISBE','MINBE','DZEIT','STPRS']);
+const plain=(fl,v)=>v==='open'||v==='—'?null:NUMF.has(fl)?+String(v).replace(/,/g,''):fl==='DISLS'||fl==='BESKZ'?String(v).split(' ')[0]:v;
+const val=x=>x.wait?null:plain(x.fl,x.v);
+function payload(){const s=S0,seg={};s.rows.forEach(x=>{(seg[x.tb]=seg[x.tb]||{})[x.fl]=val(x)});
+ return{proposal_id:released||'DRAFT',status:released?(s.hold.length?'ON_HOLD':'RELEASED_FOR_UPLOAD'):'DRAFT',waiting_on:s.hold.map(h=>h.who),action:s.reuse?'REUSE_EXISTING':dec.low&&dec.low.c===1?'ROUTE_TO_MANUAL_CREATION':'CREATE',parent:{matnr:s.par.matnr,geometric_similarity:+s.ps.toFixed(4)},
   segments:seg,price_derivation:{parent_price:s.par.price,realised_markup:+s.mk.toFixed(3),deltas:Object.fromEntries(s.deltas.map(x=>[x.k,+x.v.toFixed(2)])),proposed:+s.price.toFixed(2)},
   decisions:Object.entries(s.D0).map(([k,d])=>({id:k,question:d.q,answer:dec[k]?d.o[dec[k].c]:null})),
-  derivation_log:s.rows.map(x=>({field:`${x.tb}-${x.fl}`,value:x.v,group:x.g,reason:x.w}))}}
-function csv(){const q=v=>{v=String(v);if(/^[=+@\-]/.test(v)&&v.length>1&&isNaN(v))v="'"+v;return'"'+v.replace(/"/g,'""')+'"'};return['table,field,attribute,proposed_value,parent_value,group,reasoning',...S0.rows.map(x=>[x.tb,x.fl,x.l,x.v,x.pv,x.g,x.w].map(q).join(','))].join('\n')}
+  derivation_log:s.rows.map(x=>({field:`${x.tb}-${x.fl}`,value:val(x),group:x.g,reason:x.w}))}}
+function csv(){const q=v=>{if(typeof v==='number')return v;v=String(v??'');if(/^[=+@\-]/.test(v)&&v.length>1&&isNaN(v))v="'"+v;return'"'+v.replace(/"/g,'""')+'"'};return['table,field,attribute,proposed_value,parent_value,group,reasoning',...S0.rows.map(x=>[x.tb,x.fl,x.l,val(x),plain(x.fl,x.pv),x.g,x.w].map(q).join(','))].join('\n')}
 const text=k=>k==='json'?JSON.stringify(payload(),null,2):csv();
 function out(){$('out').textContent=text(outFmt);$('cpS').textContent=''}
 function save(k){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([(k==='csv'?'﻿':'')+text(k)],{type:k==='json'?'application/json':'text/csv;charset=utf-8'}));a.download=`${released||'draft'}.${k}`;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),2000)}
