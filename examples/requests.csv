@@ -1,0 +1,5 @@
+request_id,title,length_mm,width_mm,height_mm,bore_diameter_mm,bore_depth_mm,material_grade,tolerance_class
+IMPORT-001,Exact descriptor match,120,80,15,10,15,AL6061,ISO2768-m
+IMPORT-002,Larger bore with tight tolerance,120,80,15,14,15,AL6061,IT7
+IMPORT-003,Material swap,120,80,15,12,15,STEEL-1.4301,ISO2768-m
+IMPORT-004,New design,450,320,110,65,90,STEEL-C45,IT6

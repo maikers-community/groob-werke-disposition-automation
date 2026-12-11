@@ -8,37 +8,44 @@ The rules are enforced here in code, whatever the backend says:
 - The agent has no tool to release a proposal or to answer a question. Only AgentRun.answer and
   AgentRun.release do that, and both need a person's name.
 - The outcome is read from the tool results, never from the backend's text.
-- Numbers in questions and in the final explanation must come from a tool result or from the part itself.
+- Decision-critical explanations and known questions are generated from structured tool results, not model prose.
 - A proposal can't be built while an open question has not been sent to a person.
 - If a language model fails, stops early or runs out of steps, the offline planner finishes the part, and the trace
   says so.
 """
 import copy
-import hashlib
 import json
+import math
 import os
 import random
 import re
 import time
 from abc import ABC, abstractmethod
 from dataclasses import asdict, dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Union
+from urllib.parse import urlparse
+from uuid import uuid4
 
-from engine import (CATALOGUE, DUPLICATE_THRESHOLD, MATERIAL_PROPS, TOLERANCE_MULTIPLIER, VARIANT_THRESHOLD,
-                    derive_variant_record, find_parent, rank_candidates, validate_part)
+from access import Actor, require_actor
+from engine import (CATALOGUE, DUPLICATE_THRESHOLD, ENGINE_VERSION, MATERIAL_PROPS, TOLERANCE_MULTIPLIER,
+                    VARIANT_THRESHOLD, derive_variant_record, find_parent, rank_candidates, validate_catalogue,
+                    validate_part)
 
 MAX_STEPS = 12
 MAX_REJECTED_ANSWERS = 2
 
 DUPLICATE, NEW_DESIGN, READY, WAITING, FAILED = (
     "DUPLICATE_BLOCKED", "NEW_DESIGN", "READY_FOR_RELEASE", "WAITING_ON_PERSON", "NOT_PROCESSED")
+RELEASED = "RELEASED"
 OUTCOME_LABELS = {
     DUPLICATE: "Duplicate blocked",
     READY: "Ready for release",
     WAITING: "Waiting on a person",
     NEW_DESIGN: "Routed to new design",
     FAILED: "Not processed",
+    RELEASED: "Released proposal",
 }
 
 SYSTEM_PROMPT = f"""You are VariantPilot, a disposition agent for a manufacturer. For each new part you prepare an SAP \
@@ -95,6 +102,9 @@ class LLMBackend(ABC):
     """
     name = "backend"
     label = "Custom agent"
+
+    def start_run(self) -> None:
+        """Reset conversation state before a different part is processed."""
 
     @abstractmethod
     def plan_next_step(self, messages: List[Dict[str, Any]], tools: List[Dict[str, Any]]) -> Union[ToolCall, FinalAnswer]:
@@ -237,6 +247,7 @@ _EMPTY_WHILE_OPEN = {
     "price_review": [("VALUATIONDATA", "STD_PRICE")],
     "vendor": [("SOURCING", "VENDOR")],
     "quality_inspection_plan": [("INSPECTION", "PLAN")],
+    "duplicate_review": [],
 }
 
 
@@ -251,6 +262,10 @@ def _open_decisions(record: Dict[str, Any], part: Dict[str, Any]) -> List[Dict[s
                 opts.append({"label": f"Conservative low, {low:,} a year", "value": low})
             opts.append({"label": "Let planning set the demand", "hold": "planning"})
             q = "Comparable parts disagree on demand. Which annual demand do we plan with?"
+        elif name == "duplicate_review":
+            opts = [{"label": "Drawing checked: this is a distinct variant", "value": "DISTINCT"},
+                    {"label": "Ask engineering to check identity", "hold": "engineering"}]
+            q = f"Could this be the existing material {item['candidate']}?"
         elif name == "quality_inspection_plan":
             opts = [{"label": f"Use plan {item['suggested']}", "value": item["suggested"]},
                     {"label": "Ask quality for a process trial first", "hold": "quality"}]
@@ -307,8 +322,13 @@ NOTE = "note"  # tool name of a trace entry that only tells what happened, such 
 # ---------------------------------------------------------
 class AgentRun:
     def __init__(self, part: Dict[str, Any], catalogue: Optional[List[Dict[str, Any]]] = None):
-        self.catalogue = catalogue or CATALOGUE
-        self.part = {k: validate_part(part)[k] for k in PART_KEYS}
+        self.catalogue = copy.deepcopy(CATALOGUE if catalogue is None else validate_catalogue(catalogue))
+        validated = validate_part(part)
+        self.part = {k: validated[k] for k in PART_KEYS}
+        self.run_id = "VP-" + uuid4().hex.upper()
+        self.created_at = datetime.now(timezone.utc).isoformat()
+        self.revision = 0
+        self.audit: List[Dict[str, Any]] = []
         self.steps: List[Step] = []
         self.inbox: List[Decision] = []
         self.proposal: Optional[Dict[str, Any]] = None
@@ -333,6 +353,8 @@ class AgentRun:
 
     # --- calling a tool for the backend ---
     def call(self, name: str, args: Any) -> Dict[str, Any]:
+        if self.proposal and self.proposal["status"] == "RELEASED":
+            return {"error": "This proposal is released and cannot be changed. Start a new run."}
         if name not in self._tools:
             return {"error": f"There is no tool called {name}. Available: {', '.join(self._tools)}."}
         try:
@@ -434,11 +456,14 @@ class AgentRun:
             if sorted(options) != sorted(labels):
                 raise ValueError(f"Offer exactly these options for {field}: {'; '.join(labels)}.")
             opts = known["options"]
+            # A model may select a question, but cannot rewrite its facts or implication.
+            question, reason = known["question"], known["reason"]
         else:
-            opts = [{"label": o, "value": o} for o in options] + [{"label": "Hand over to engineering", "hold": "engineering"}]
-        bad = ungrounded_numbers(" ".join([question, reason, *([] if known else options)]), self.sources())
-        if bad:
-            raise ValueError(f"These numbers are not in any tool result: {', '.join(bad)}.")
+            if not re.fullmatch(r"[a-z][a-z_]{0,63}", field):
+                raise ValueError("Additional review fields must use a short lowercase identifier.")
+            question = "Additional engineering review requested."
+            reason = "The model requested an additional review; no additional master-data value has been derived."
+            opts = [{"label": "Hand over to engineering", "hold": "engineering"}]
         self.inbox.append(Decision(field, question, opts, reason))
         self.proposal = None
         return {"field": field, "status": "WAITING_ON_PERSON", "in_inbox": len(self.inbox)}
@@ -469,9 +494,12 @@ class AgentRun:
                     payload[segment][key] = d.chosen["value"]
         waiting = [d.field for d in self.inbox if d.answer is None]
         held = sorted({d.hold for d in self.inbox if d.hold})
-        key = json.dumps([self.part, record["parent_material_id"]], sort_keys=True)
         return {
-            "proposal_id": "VP-" + hashlib.sha256(key.encode()).hexdigest()[:8].upper(),
+            "proposal_id": self.run_id,
+            "created_at": self.created_at,
+            "engine_version": ENGINE_VERSION,
+            "material_number_status": "PENDING_SAP_ALLOCATION",
+            "sap_sync_status": "NOT_SENT",
             "status": "ON_HOLD" if waiting or held else "DRAFT",
             "released_by": None,
             "open_questions": waiting,
@@ -484,20 +512,22 @@ class AgentRun:
         }
 
     # --- for people only, not offered to a backend ---
-    def answer(self, field_name: str, option: str, person: str) -> None:
+    def answer(self, field_name: str, option: str, person: Union[str, Actor]) -> None:
         """Record a person's answer and bring the proposal up to date."""
-        self._need_person(person)
+        actor = require_actor(person, "answer")
         if self.proposal is None or self.proposal["status"] == "RELEASED":
             raise ValueError("There is no open proposal to answer for.")
         d = next((x for x in self.inbox if x.field == field_name), None)
         if d is None or option not in [o["label"] for o in d.options]:
             raise ValueError("That isn't one of the options.")
-        d.answer, d.answered_by = option, person.strip()
+        d.answer, d.answered_by = option, actor.name
         if field_name == "annual_demand":
             self._demand = (d.chosen or {}).get("value")
             self._refresh_questions()
         self.proposal = self._assemble(self._record(self.parent_id))
+        self._event("ANSWER", actor, field=field_name, answer=option)
         self._set_outcome()
+        self.refresh_explanation()
 
     def _refresh_questions(self) -> None:
         """A confirmed demand changes the lot size and with it the price, so the price question can come, go or change."""
@@ -513,34 +543,79 @@ class AgentRun:
         kept += [Decision(**c) for name, c in fresh.items() if name in own]
         self.inbox = kept
 
-    def release(self, person: str) -> Dict[str, Any]:
+    def release(self, person: Union[str, Actor]) -> Dict[str, Any]:
         """A person releases the proposal. The agent has no way to call this."""
-        self._need_person(person)
+        actor = require_actor(person, "release")
         if self.proposal is None or self.proposal["status"] != "DRAFT":
             raise ValueError("Only a draft with no open questions can be released.")
-        self.proposal.update(status="RELEASED", released_by=person.strip())
-        return self.proposal
+        record = self._record(self.parent_id)
+        required = {c["field"] for c in _open_decisions(record, self.part)}
+        if required - {d.field for d in self.inbox}:
+            raise ValueError("Required decisions are missing. Run the agent again.")
+        fresh = self._assemble(record)
+        if fresh["status"] != "DRAFT":
+            raise ValueError("Open or deferred decisions prevent release.")
+        fresh.update(status="RELEASED", released_by=actor.name, released_at=datetime.now(timezone.utc).isoformat(),
+                     approval_identity="OIDC" if actor.authenticated else "DEMO_NAME", released_subject=actor.subject)
+        self.proposal = fresh
+        self._event("RELEASE", actor)
+        self._set_outcome()
+        self.refresh_explanation()
+        return copy.deepcopy(self.proposal)
 
-    @staticmethod
-    def _need_person(person: str) -> None:
-        if not isinstance(person, str) or not person.strip():
-            raise ValueError("Give the name of the person who decides.")
+    def _event(self, action: str, actor: Actor, **details: Any) -> None:
+        self.audit.append({"action": action, "at": datetime.now(timezone.utc).isoformat(),
+                           "actor": actor.name, "subject": actor.subject, "authenticated": actor.authenticated,
+                           **details})
+
+    def refresh_explanation(self) -> None:
+        """Render current facts, including human changes, without trusting model-authored claims."""
+        results = {}
+        if self.duplicate is not None:
+            results["check_duplicate"] = self.duplicate
+        if self.search is not None:
+            results["search_similar_parts"] = self.search
+        if self.proposal is not None:
+            results["build_sap_proposal"] = self.proposal
+            results["price_variant"] = self._price_variant(self.parent_id)
+        self.explanation = _conclusion(results)
 
     # --- result ---
     def _set_outcome(self) -> None:
         if self.duplicate and self.duplicate["is_duplicate"]:
             self.outcome = DUPLICATE
         elif self.proposal:
-            self.outcome = WAITING if self.proposal["status"] == "ON_HOLD" else READY
+            self.outcome = RELEASED if self.proposal["status"] == "RELEASED" else (
+                WAITING if self.proposal["status"] == "ON_HOLD" else READY)
         elif self.search and not self.search["reliable_parent"]:
             self.outcome = NEW_DESIGN
         else:
             self.outcome = FAILED
 
     def to_dict(self) -> Dict[str, Any]:
-        return {"part": self.part, "outcome": self.outcome, "mode": self.mode, "explanation": self.explanation,
-                "steps": [asdict(s) for s in self.steps], "inbox": [asdict(d) for d in self.inbox],
-                "proposal": self.proposal}
+        return {"run_id": self.run_id, "created_at": self.created_at, "engine_version": ENGINE_VERSION,
+                "part": self.part, "outcome": self.outcome, "mode": self.mode, "explanation": self.explanation,
+                 "steps": [asdict(s) for s in self.steps], "inbox": [asdict(d) for d in self.inbox],
+                "proposal": self.proposal, "audit": copy.deepcopy(self.audit)}
+
+    def snapshot(self) -> Dict[str, Any]:
+        return {**self.to_dict(), "schema_version": 1, "catalogue": self.catalogue, "parent_id": self.parent_id,
+                "demand": self._demand, "search": self.search, "duplicate": self.duplicate, "results": self._results}
+
+    @classmethod
+    def restore(cls, snapshot: Dict[str, Any]) -> "AgentRun":
+        if snapshot.get("schema_version") != 1 or snapshot.get("engine_version") != ENGINE_VERSION:
+            raise ValueError("This saved run requires its original engine version; export it for review.")
+        run = cls(snapshot["part"], snapshot["catalogue"])
+        run.run_id, run.created_at = snapshot["run_id"], snapshot["created_at"]
+        run.mode, run.parent_id, run._demand = snapshot["mode"], snapshot["parent_id"], snapshot["demand"]
+        run.search, run.duplicate, run._results = snapshot["search"], snapshot["duplicate"], snapshot["results"]
+        run.steps = [Step(**step) for step in snapshot["steps"]]
+        run.inbox = [Decision(**decision) for decision in snapshot["inbox"]]
+        run.proposal, run.audit = snapshot["proposal"], snapshot["audit"]
+        run._set_outcome()
+        run.refresh_explanation()
+        return run
 
 
 # ---------------------------------------------------------
@@ -559,7 +634,8 @@ def _listed(names: List[str]) -> str:
 
 
 def field_label(name: str) -> str:
-    return {"quality_inspection_plan": "inspection plan", "price_review": "price"}.get(name, name.replace("_", " "))
+    return {"quality_inspection_plan": "inspection plan", "price_review": "price",
+            "duplicate_review": "part identity"}.get(name, name.replace("_", " "))
 
 
 def summarise(tool: str, r: Dict[str, Any]) -> str:
@@ -602,9 +678,13 @@ def _conclusion(results: Dict[str, Dict[str, Any]]) -> str:
         text = f"This is a variant of {prop['parent']['material_id']}, {_pct(prop['parent']['similarity'])} similar. "
         if price:
             text += f"I propose a price of €{price['price_eur']:,.2f}, {price['difference_percent']:+.1f}% from the parent. "
+        if prop["status"] == "RELEASED":
+            return text + f"The proposal was released by {prop['released_by']}. It has not been sent to SAP."
         if prop["open_questions"]:
             return text + (f"The proposal is on hold until a person decides on the "
-                           f"{_listed([field_label(f) for f in prop['open_questions']])}.")
+                            f"{_listed([field_label(f) for f in prop['open_questions']])}.")
+        if prop["on_hold_with"]:
+            return text + f"The proposal is on hold with {_listed(prop['on_hold_with'])}; it cannot be released yet."
         return text + "Nothing is open, so a person can check and release it."
     if found and not found["reliable_parent"]:
         top = found["parts"][0]
@@ -694,46 +774,69 @@ class OfflineBackend(LLMBackend):
 class OpenAICompatibleBackend(LLMBackend):
     """A language model behind OpenAI or any server that speaks the OpenAI chat completions format, with tool calls.
 
-    OpenAI itself is called through the Responses API, because its newer models only offer tool calls there.
+    OpenAI itself uses the Responses API with native tool-call and reasoning continuity.
     """
     name = "live"
 
-    def __init__(self, model: str, api_key: str = "", base_url: str = "", timeout: float = 120.0):
+    def __init__(self, model: str, api_key: str = "", base_url: str = "", timeout: float = 30.0):
+        if not math.isfinite(timeout) or not 0 < timeout <= 120:
+            raise ValueError("Model timeout must be finite, more than 0 and at most 120 seconds.")
         self.model, self.api_key, self.timeout = model, api_key, timeout
         self.base_url = base_url or "https://api.openai.com/v1"
-        self.use_responses = "//api.openai.com" in self.base_url
+        parsed = urlparse(self.base_url)
+        if parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username or parsed.password:
+            raise ValueError("The model server must be an HTTP(S) URL without embedded credentials.")
+        if parsed.scheme == "http" and parsed.hostname not in ("localhost", "127.0.0.1", "::1"):
+            raise ValueError("Remote model servers require HTTPS.")
+        self.use_responses = parsed.hostname == "api.openai.com"
         self.label = f"Live: {model}"
         self._client = None
+        self.start_run()
+
+    def start_run(self) -> None:
+        self._response_items = []
+        self._response_cursor = 0
+        self._pending_call = None
 
     def plan_next_step(self, messages: List[Dict[str, Any]], tools: List[Dict[str, Any]]) -> Union[ToolCall, FinalAnswer]:
         if self._client is None:
             from openai import OpenAI  # only needed in live mode
             # Both values are passed on purpose, so the package doesn't pick up other keys on this computer.
             self._client = OpenAI(api_key=self.api_key or "not-needed", base_url=self.base_url,
-                                  timeout=self.timeout, max_retries=1)
+                                  timeout=self.timeout, max_retries=0)
         if self.use_responses:
             return self._respond(messages, tools)
         reply = self._client.chat.completions.create(
             model=self.model, messages=self._chat(messages),
-            tools=[{"type": "function", "function": t} for t in tools])
+            tools=[{"type": "function", "function": t} for t in tools], parallel_tool_calls=False)
         message = reply.choices[0].message
         if message.tool_calls:
             return self._move(message.tool_calls[0].function, message.content)
         return self._move(None, message.content)
 
     def _respond(self, messages: List[Dict[str, Any]], tools: List[Dict[str, Any]]) -> Union[ToolCall, FinalAnswer]:
-        items: List[Dict[str, Any]] = []
-        for m in self._chat(messages):
+        # Preserve native call IDs and reasoning items across tool turns. Reconstructing only
+        # assistant text loses state required by reasoning models using the Responses API.
+        for m in messages[self._response_cursor:]:
             if m["role"] == "tool":
-                items.append({"type": "function_call_output", "call_id": m["tool_call_id"], "output": m["content"]})
-                continue
-            if m["content"]:
-                items.append({"role": m["role"], "content": m["content"]})
-            items += [{"type": "function_call", "call_id": c["id"], **c["function"]} for c in m.get("tool_calls", [])]
+                if self._pending_call is None:
+                    raise ValueError("A tool result has no matching provider call.")
+                self._response_items.append({"type": "function_call_output", "call_id": self._pending_call,
+                                             "output": json.dumps(m["result"])})
+                self._pending_call = None
+            elif m["role"] != "assistant":
+                self._response_items.append({"role": m["role"], "content": m["content"]})
+        self._response_cursor = len(messages)
         reply = self._client.responses.create(
-            model=self.model, input=items, store=False,
-            tools=[{"type": "function", "strict": False, **t} for t in tools])
-        return self._move(next((o for o in reply.output if o.type == "function_call"), None), reply.output_text)
+            model=self.model, input=self._response_items, store=False, include=["reasoning.encrypted_content"],
+            tools=[{"type": "function", "strict": False, **t} for t in tools], parallel_tool_calls=False)
+        calls = [item for item in reply.output if item.type == "function_call"]
+        if len(calls) > 1:
+            raise ValueError("The provider returned parallel calls despite a sequential tool contract.")
+        self._response_items.extend(item.model_dump(mode="json", exclude_none=True) for item in reply.output)
+        call = calls[0] if calls else None
+        self._pending_call = call.call_id if call else None
+        return self._move(call, reply.output_text)
 
     @staticmethod
     def _move(call: Any, text: Optional[str]) -> Union[ToolCall, FinalAnswer]:
@@ -782,7 +885,8 @@ def backend_from_settings() -> LLMBackend:
     """Live if a model plus a key or a server address are set, otherwise offline."""
     s = _settings()
     model, key, url = s.get("VP_LLM_MODEL"), s.get("VP_LLM_API_KEY"), s.get("VP_LLM_BASE_URL")
-    return OpenAICompatibleBackend(model, key or "", url or "") if model and (key or url) else OfflineBackend()
+    return (OpenAICompatibleBackend(model, key or "", url or "", float(s.get("VP_LLM_TIMEOUT_SECONDS", "30")))
+            if model and (key or url) else OfflineBackend())
 
 
 # ---------------------------------------------------------
@@ -792,7 +896,7 @@ class DispositionAgent:
     def __init__(self, backend: Optional[LLMBackend] = None, catalogue: Optional[List[Dict[str, Any]]] = None,
                  max_steps: int = MAX_STEPS):
         self.backend = backend or OfflineBackend()
-        self.catalogue = catalogue
+        self.catalogue = None if catalogue is None else validate_catalogue(catalogue)
         self.max_steps = max_steps
         self.backend_failed = False
 
@@ -808,6 +912,9 @@ class DispositionAgent:
 
     def stream(self, run: AgentRun) -> Iterator[Step]:
         """Work through the part and yield each step as it finishes. The run holds the result."""
+        if run.steps or run.proposal:
+            raise ValueError("This run already has results. Start a new run rather than replaying it.")
+        self.backend.start_run()
         messages: List[Dict[str, Any]] = [
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": f"Prepare a proposal for this new part: {json.dumps(run.part)}", "part": run.part},
@@ -822,14 +929,16 @@ class DispositionAgent:
             yield note
             yield from self._work(run, OfflineBackend(), messages)
         run._set_outcome()
-        if not run.explanation:
-            run.explanation = _conclusion({})
+        run.refresh_explanation()
 
     def _work(self, run: AgentRun, backend: LLMBackend, messages: List[Dict[str, Any]]):
         """Let one backend choose the steps. Returns why another planner has to finish, or None."""
         offline = isinstance(backend, OfflineBackend)
         rejected = 0
+        deadline = time.monotonic() + 90
         for _ in range(self.max_steps):
+            if not offline and time.monotonic() >= deadline:
+                return f"{backend.label} exceeded its run time budget."
             started = time.perf_counter()
             try:
                 move = backend.plan_next_step(copy.deepcopy(messages), copy.deepcopy(TOOL_SPECS))
@@ -843,7 +952,7 @@ class DispositionAgent:
                     return f"{backend.label} stopped before every required step was done."
                 bad = ungrounded_numbers(move.text, run.sources())
                 if not bad:
-                    run.explanation = move.text
+                    run.refresh_explanation()
                     return None
                 rejected += 1
                 if rejected > MAX_REJECTED_ANSWERS:
@@ -853,9 +962,9 @@ class DispositionAgent:
                                                          "Write the explanation again without them."}]
                 continue
             result = run.call(move.tool, move.args)
-            thought = move.thought
-            if ungrounded_numbers(thought, run.sources()):
-                thought = "(Explanation left out: it contained a number that no tool returned.)"
+            # Model prose is not a factual source, even when every number appears elsewhere.
+            # The tool name plus the deterministic result summary provides the visible trace.
+            thought = move.thought if offline else "The model selected this tool. Its verified result is shown below."
             step = Step(len(run.steps) + 1, thought, move.tool, move.args, summarise(move.tool, result),
                         round((time.perf_counter() - started) * 1000, 1), "error" not in result, backend.label)
             run.steps.append(step)
@@ -868,21 +977,23 @@ class DispositionAgent:
 # ---------------------------------------------------------
 # INBOX: many parts in one go
 # ---------------------------------------------------------
-def run_inbox(parts: List[Dict[str, Any]], backend: Optional[LLMBackend] = None) -> Dict[str, Any]:
+def run_inbox(parts: List[Dict[str, Any]], backend: Optional[LLMBackend] = None,
+              catalogue: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
     """Run the agent on every request and sort the results. A request is {"request_id", "title", "part"}.
 
     Without a backend the offline planner does the whole queue. If a live backend fails once, the rest of the queue
     runs offline instead of waiting for it every time.
     """
-    agent = DispositionAgent(backend)
+    agent = DispositionAgent(backend, catalogue)
     started = time.perf_counter()
     items = []
     for i, req in enumerate(parts, 1):
+        req = req if isinstance(req, dict) else {}
         item = {"request_id": req.get("request_id", f"REQ-{i:03d}"), "title": req.get("title", "")}
         try:
             run = agent.run(req["part"])
             if agent.backend_failed:
-                agent = DispositionAgent()
+                agent = DispositionAgent(catalogue=catalogue)
             item.update(outcome=run.outcome, mode=run.mode, explanation=run.explanation, run=run,
                         questions=[d.question for d in run.inbox if d.answer is None])
         except (ValueError, KeyError) as e:  # one bad request must not stop the queue

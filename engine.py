@@ -5,7 +5,6 @@ All data is synthetic. The engine only proposes; a person releases into SAP.
 """
 import math
 import random
-from statistics import median
 from typing import Any, Dict, List, Tuple
 
 # ---------------------------------------------------------
@@ -38,6 +37,10 @@ HOLDING_RATE = 0.22              # per year, for EOQ
 SERVICE_Z = 1.65                 # ~95% cycle service level
 DUPLICATE_THRESHOLD = 0.985
 VARIANT_THRESHOLD = 0.72
+ENGINE_VERSION = "2.0"
+PART_KEYS = ("length_mm", "width_mm", "height_mm", "bore_diameter_mm", "bore_depth_mm",
+             "material_grade", "tolerance_class")
+MAX_DIMENSION_MM = 5000
 
 # ---------------------------------------------------------
 # HISTORICAL SAP + CAD CATALOGUE (synthetic, seeded)
@@ -68,11 +71,16 @@ def _short(grade: str) -> str:
 
 def validate_part(part: Dict[str, Any]) -> Dict[str, Any]:
     """Return the part ready for the engine, or raise ValueError saying what to fix. Bore 0 means no bore."""
+    if not isinstance(part, dict):
+        raise ValueError("A part must be an object containing dimensions, material and tolerance.")
     for key, name in (("length_mm", "Length"), ("width_mm", "Width"), ("height_mm", "Height"),
                       ("bore_diameter_mm", "Bore diameter"), ("bore_depth_mm", "Bore depth")):
         value = part.get(key)
-        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        if (isinstance(value, bool) or not isinstance(value, (int, float))
+                or (isinstance(value, float) and not math.isfinite(value))):
             raise ValueError(f"{name} must be a number.")
+        if value > MAX_DIMENSION_MM:
+            raise ValueError(f"{name} must not exceed {MAX_DIMENSION_MM:,} mm in this model.")
         if key.startswith("bore"):
             if value < 0:
                 raise ValueError(f"{name} can't be negative.")
@@ -88,7 +96,43 @@ def validate_part(part: Dict[str, Any]) -> Dict[str, Any]:
         raise ValueError("Give the bore a depth, or set the bore diameter to 0.")
     if part["bore_diameter_mm"] >= min(part["length_mm"], part["width_mm"]):
         raise ValueError("The bore must be smaller than the part's length and width.")
-    return part
+    if part["bore_depth_mm"] > part["height_mm"]:
+        raise ValueError("The bore can't be deeper than the part. Reduce the bore depth.")
+    return dict(part)
+
+
+def validate_catalogue(catalogue: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Validate imported history before it can influence a proposal."""
+    if not isinstance(catalogue, list) or not catalogue:
+        raise ValueError("The catalogue must contain at least one part.")
+    seen, checked = set(), []
+    for index, raw in enumerate(catalogue, 1):
+        try:
+            part = validate_part(raw)
+            for field in ("material_id", "description", "preferred_vendor"):
+                if not isinstance(part.get(field), str) or not part[field].strip():
+                    raise ValueError(f"{field} must be nonempty text.")
+                part[field] = part[field].strip()
+            if part["material_id"] in seen:
+                raise ValueError(f"Duplicate material_id: {part['material_id']}.")
+            for field in ("base_price_eur", "annual_demand", "actual_lead_time_days", "demand_cv", "safety_stock"):
+                value = part.get(field)
+                if (isinstance(value, bool) or not isinstance(value, (int, float))
+                        or (isinstance(value, float) and not math.isfinite(value))):
+                    raise ValueError(f"{field} must be a finite number.")
+                if value > 1_000_000_000:
+                    raise ValueError(f"{field} exceeds the supported model range.")
+                if value < 0 or (field in ("base_price_eur", "annual_demand", "actual_lead_time_days") and value == 0):
+                    raise ValueError(f"{field} is out of range.")
+            for field, choices in (("procurement_type", ("E", "F", "X")), ("mrp_type", ("PD", "VB")),
+                                   ("lot_size", ("EX", "FX", "MB"))):
+                if part.get(field) not in choices:
+                    raise ValueError(f"{field} must be one of {', '.join(choices)}.")
+            seen.add(part["material_id"])
+            checked.append(part)
+        except ValueError as exc:
+            raise ValueError(f"Catalogue row {index}: {exc}") from exc
+    return checked
 
 
 def _describe(family: str, p: Dict[str, Any]) -> str:
@@ -226,14 +270,24 @@ def _same_attributes(a: Dict[str, Any], b: Dict[str, Any]) -> bool:
     return a["material_grade"] == b["material_grade"] and a["tolerance_class"] == b["tolerance_class"]
 
 
+def exact_duplicate(a: Dict[str, Any], b: Dict[str, Any]) -> bool:
+    """Exact equality of the supported descriptors, allowing a rotation of the envelope."""
+    return (_same_attributes(a, b)
+            and sorted((a["length_mm"], a["width_mm"])) == sorted((b["length_mm"], b["width_mm"]))
+            and all(a[key] == b[key] for key in ("height_mm", "bore_diameter_mm", "bore_depth_mm")))
+
+
 def rank_candidates(new_part: Dict[str, Any], catalogue: List[Dict[str, Any]]) -> List[Tuple[float, Dict[str, Any]]]:
+    if not catalogue:
+        raise ValueError("The catalogue must contain at least one part.")
     return sorted(((compute_similarity(new_part, c), c) for c in catalogue), key=lambda x: x[0], reverse=True)
 
 
 def find_parent(new_part: Dict[str, Any], catalogue: List[Dict[str, Any]] = None) -> Tuple[str, float, Dict[str, Any]]:
-    ranked = rank_candidates(new_part, catalogue or CATALOGUE)
+    new_part = validate_part(new_part)
+    ranked = rank_candidates(new_part, CATALOGUE if catalogue is None else catalogue)
     for s, c in ranked:
-        if s >= DUPLICATE_THRESHOLD and _same_attributes(new_part, c):
+        if exact_duplicate(new_part, c):
             return "DUPLICATE_BLOCKED", s, c
     best, parent = ranked[0]
     return ("VARIANT_MATCHED" if best >= VARIANT_THRESHOLD else "NEW_DESIGN_REQUIRED"), best, parent
@@ -246,7 +300,7 @@ def derive_variant_record(new_part: Dict[str, Any], catalogue: List[Dict[str, An
                           parent_id: str = None, annual_demand: int = None) -> Dict[str, Any]:
     """parent_id picks another parent than the closest one; annual_demand is a demand a person has confirmed."""
     new_part = validate_part(new_part)
-    catalogue = catalogue or CATALOGUE
+    catalogue = CATALOGUE if catalogue is None else catalogue
     status, similarity, parent = find_parent(new_part, catalogue)
     if parent_id and status != "DUPLICATE_BLOCKED" and parent_id != parent["material_id"]:
         parent = next((c for c in catalogue if c["material_id"] == parent_id), None)
@@ -258,8 +312,8 @@ def derive_variant_record(new_part: Dict[str, Any], catalogue: List[Dict[str, An
     if status == "DUPLICATE_BLOCKED":
         return {"decision": status, "similarity_score": similarity,
                 "existing_material_id": parent["material_id"], "existing_description": parent["description"],
-                "message": (f"STOP: geometry {similarity * 100:.1f}% identical to {parent['material_id']} "
-                            f"({parent['description']}) with the same material and tolerance. Reuse the existing number.")}
+                "message": (f"STOP: the supported dimensions, material and tolerance exactly match {parent['material_id']} "
+                            f"({parent['description']}). Confirm drawing/revision identity before reusing the number.")}
     if status == "NEW_DESIGN_REQUIRED":
         return {"decision": status, "similarity_score": similarity, "closest_reference_id": parent["material_id"],
                 "message": (f"No close geometric parent (best {similarity * 100:.1f}% vs {parent['material_id']}). "
@@ -284,8 +338,9 @@ def derive_variant_record(new_part: Dict[str, Any], catalogue: List[Dict[str, An
     spread = by_demand[-1][1]["annual_demand"] / max(1, by_demand[0][1]["annual_demand"])
     basis = "weighted median"
     if annual_demand is not None:
-        if isinstance(annual_demand, bool) or not isinstance(annual_demand, (int, float)) or not annual_demand > 0:
-            raise ValueError("Annual demand must be more than 0.")
+        if (isinstance(annual_demand, bool) or not isinstance(annual_demand, (int, float))
+                or not 0 < annual_demand <= 1_000_000_000):
+            raise ValueError("Annual demand must be finite, more than 0 and at most 1,000,000,000.")
         demand, spread, basis = annual_demand, 1.0, "confirmed by a person"
     plan = _planning(full, demand, cv, parent["procurement_type"])
 
@@ -305,6 +360,9 @@ def derive_variant_record(new_part: Dict[str, Any], catalogue: List[Dict[str, An
     # lead time: parent's real GR median, adjusted by the modelled change in raw-material and run time
     par_plan = _planning(parent, demand, cv, parent["procurement_type"])
     lead = max(1, parent["actual_lead_time_days"] + (plan["lead_time_days"] - par_plan["lead_time_days"]))
+    # Stock and reorder point must use the same history-adjusted lead time that is exported.
+    plan["safety_stock"] = math.ceil(SERVICE_Z * demand / 12 * cv * math.sqrt(lead / 21))
+    plan["reorder_point"] = math.ceil(demand / 250 * lead + plan["safety_stock"]) if plan["mrp_type"] == "VB" else 0
     reasoning.append(f"Lead time {lead} d = parent GR median {parent['actual_lead_time_days']} d "
                      f"{lead - parent['actual_lead_time_days']:+d} d (raw material {mat_old['raw_lead_days']}->"
                      f"{mat_new['raw_lead_days']} d, run time {par_plan['run_days']}->{plan['run_days']} d).")
@@ -325,7 +383,7 @@ def derive_variant_record(new_part: Dict[str, Any], catalogue: List[Dict[str, An
                      f"safety stock {plan['safety_stock']} = 1.65 x sigma x sqrt(LT).")
 
     delta_derived = {
-        "material_number": "MAT-NEW-0001",
+        "material_number": None,
         "description": _describe(_FAMILY.get(parent["material_id"], parent["description"].split(" ")[0]), full),
         "net_weight_kg": weight,
         "planned_delivery_time_days": lead,
@@ -339,6 +397,14 @@ def derive_variant_record(new_part: Dict[str, Any], catalogue: List[Dict[str, An
 
     # --- BUCKET 3: HUMAN-DECIDE (only what data cannot answer) ---
     human: Dict[str, Any] = {}
+    near = next(((s, c) for s, c in rank_candidates(new_part, catalogue)
+                 if s >= DUPLICATE_THRESHOLD and _same_attributes(new_part, c)), None)
+    if near:
+        human["duplicate_review"] = {
+            "candidate": near[1]["material_id"],
+            "reason": f"Close to {near[1]['material_id']} ({near[0] * 100:.1f}% similarity), but dimensions differ. "
+                      "Check the drawing and revision before creating a distinct material.",
+        }
     if spread > 6:
         human["annual_demand"] = {"suggested": demand, "range": [by_demand[0][1]["annual_demand"], by_demand[-1][1]["annual_demand"]],
                                   "reason": f"Comparables disagree x{spread:.1f} on demand; planner to confirm."}

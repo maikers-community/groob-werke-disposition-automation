@@ -166,7 +166,7 @@ pre{background:var(--zone);padding:14px;border-radius:8px;max-height:380px;font:
 @media print{.nav,.form,.chips{display:none}}
 </style></head><body>
 <header class="strip"><h1>VariantPilot: a disposition agent for new parts</h1>
-<p>Give it a new part. The agent finds the part it descends from, derives the master data and price, and asks you only what the data can't answer. It proposes, you release.</p></header>
+<p>Give it a new part. The agent finds the part it descends from, derives the master data and price, and asks you only what the data can't answer. It proposes, you release.</p><p class="sm">Offline illustrative demo. For imported data, saved workflows and authenticated approvals, use the Python app. Nothing is sent to SAP.</p></header>
 <nav class="nav" aria-label="Steps"><ol class="steps" id="steps"><li><a href="#s-part">Match</a></li><li><a href="#s-master" id="stRec">Record</a></li><li><a href="#s-plan">Plan</a></li><li><a href="#s-price">Price</a></li><li><a href="#s-sap" id="stRel">Release</a></li><li class="x"><a href="#s-inbox">Agent inbox</a></li><li class="x"><a href="#s-roi">Business impact</a></li></ol>
 <div class="act"><div><div class="num fig" id="actP"></div><div class="st" id="actS" role="status"></div></div><button class="pri" id="actB" type="button"></button></div></nav>
 <main>
@@ -205,7 +205,8 @@ pre{background:var(--zone);padding:14px;border-radius:8px;max-height:380px;font:
 <div class="two"><div><h3>How the price builds up</h3><div class="wf" id="wf"></div><div id="naive"></div></div>
 <div><h3>What this bore costs in every material and tolerance</h3><p class="sm mut">The outlined cell is this part. A flat rate per bore would miss this spread.</p><div class="hm" id="hm"></div></div></div></section>
 
-<section class="band" id="s-sap" data-step><h2>SAP proposal</h2><p class="lead">A person releases this into the existing ERP. It uses MM01 and BAPI_MATERIAL_SAVEDATA field names, so there is no parallel database.</p>
+<section class="band" id="s-sap" data-step><h2>SAP proposal</h2><p class="lead">Review and release a demonstration proposal. Field mappings and official material-number allocation still need a configured SAP integration.</p>
+<label for="reviewer">Your name for this demo approval</label><input id="reviewer" type="text" maxlength="120" autocomplete="name" placeholder="Enter your name"><p class="sm mut">This is a local demo label, not an authenticated identity. This page does not save workflows after closing.</p>
 <div id="relBox"></div>
 <div class="tabs" role="group" aria-label="Format"><button type="button" aria-pressed="true" data-x="json">JSON</button><button type="button" aria-pressed="false" data-x="csv">CSV</button><button id="cpB" type="button">Copy</button><span id="cpS" class="sm mut" role="status" style="align-self:center"></span></div>
 <pre id="out" tabindex="0" aria-label="Proposal data"></pre>
@@ -228,6 +229,8 @@ pre{background:var(--zone);padding:14px;border-radius:8px;max-height:380px;font:
 <script>
 {
 const $=id=>document.getElementById(id);
+const newId=()=> 'VP-'+Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,'0')).join('').toUpperCase();
+let proposalId=newId(),createdAt=new Date().toISOString(),releasedBy=null;
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const f=(x,d=0)=>Number(x).toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d});
 const eur=x=>(x<0?'−':'')+'€'+f(Math.abs(x),2);
@@ -329,7 +332,7 @@ function check(q){const L=FAM[q.fam].L;
  return null}
 function edit(){clearRun();bad=check(raw);document.querySelectorAll('#dims input').forEach(i=>{const on=!!bad&&bad[0]===i.dataset.k;i.setAttribute('aria-invalid',on);on?i.setAttribute('aria-describedby','err'):i.removeAttribute('aria-describedby')});
  $('err').hidden=!bad;$('err').textContent=bad?bad[1]+' The results still show the last valid part.':'';$('sheet').classList.toggle('stale',!!bad);
- if(!bad)p=norm({...raw});run()}
+  if(!bad){p=norm({...raw});proposalId=newId();createdAt=new Date().toISOString()}run()}
 $('presets').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;cur=+b.dataset.i;raw=PRE[cur][1]();parOv=null;dec={};released=null;full=false;gtab='all';toForm();edit()});
 for(const id of['f','roiF'])$(id).addEventListener('submit',e=>e.preventDefault());
 $('f').addEventListener('input',e=>{const t=e.target;cur=-1;released=null;dec={};
@@ -408,9 +411,9 @@ function core(){
  // drop stale answers only once every question is known, the price one comes last
  for(const k in dec)if(!D0[k])delete dec[k];
  // master rows
- const M=MATS[p.mat],PM=MATS[par.mat],ms=p.mat===par.mat,nm=reuse?par.matnr:String(MN);
+ const M=MATS[p.mat],PM=MATS[par.mat],ms=p.mat===par.mat,nm=reuse?par.matnr:null;
  const rows=[];const r=(tb,fl,l,v,pv,g,w)=>rows.push({tb,fl,l,v,pv,g,w});
- r('MARA','MATNR','Material number',nm,par.matnr,'derive',reuse?'Duplicate: reuse the existing number':'Next free number, internal range 4001xx');
+ r('MARA','MATNR','Material number',nm||'Pending SAP allocation',par.matnr,'derive',reuse?'Duplicate: reuse the existing number':'Assigned by the target SAP number range after integration');
  r('MAKT','MAKTX','Description',reuse?par.maktx:desc(p),par.maktx,'derive','Generated from family, envelope, bore, holes, material and tolerance by naming rule');
  r('MARA','MTART','Material type','HALB','HALB','carry','Same family and stage as parent');
  r('MARA','MEINS','Base unit','ST','ST','carry','Unchanged');
@@ -466,7 +469,7 @@ function action(){const s=S0,open=s.decN-s.okN,a=$('actS'),b=$('actB');$('actP')
  a.textContent=bad?'Check the part values':open?`${open} decision${open>1?'s':''} open`:s.hold.length?(released?'On hold':`Waiting on ${s.hold.length>1?s.hold.length+' teams':s.hold[0].who}`):released?(s.reuse?'Reuse confirmed':'Released'):'Ready to release';
  b.textContent=bad?'Fix part values':open?'Next decision':released?'View proposal':s.relL;
  const rec=$('stRec');rec.className=open?'todo':'done';rec.setAttribute('aria-label',open?`Record, ${open} decision${open>1?'s':''} open`:'Record, complete');$('stRel').className=released?(s.hold.length?'todo':'done'):'';
- const rb=$('relB');if(rb)rb.disabled=open>0||!!bad}
+ const rb=$('relB');if(rb)rb.disabled=open>0||!!bad||!$('reviewer').value.trim();$('cpB').disabled=!!bad}
 function render(){const s=S0,par=s.par,open=s.decN-s.okN;
  const cnt={carry:0,derive:0,human:0};s.rows.forEach(x=>cnt[x.g]++);
  const v=$('verdict');v.className='verdict'+(s.dup.length&&!s.reuse?' v-dup':!s.dup.length&&!s.twin&&s.ps<.7?' v-low':'');
@@ -474,7 +477,7 @@ function render(){const s=S0,par=s.par,open=s.decN-s.okN;
  const ch=changes(par);
  $('rev').innerHTML=`<h3>Changes from ${esc(par.matnr)}</h3>`+(ch.length?'<dl>'+ch.map(c=>`<div><dt>${esc(c[0])}</dt><dd><s>${esc(c[1])}</s> ${esc(c[2])}${c[3]?` <em>${esc(c[3])}</em>`:''}</dd></div>`).join('')+'</dl>':'<p class="sm mut">None. Every value matches the parent.</p>');
  const row=k=>s.rows.find(x=>x.fl===k).v;
- $('tb').innerHTML=[[s.reuse?'Existing number':'Proposed number',esc(s.nm)],['Description',esc(row('MAKTX'))],['Material',esc(MATS[p.mat].name)],['Net weight',esc(row('NTGEW'))+' kg'],
+ $('tb').innerHTML=[[s.reuse?'Existing number':'Material number',esc(s.nm||'Pending SAP allocation')],['Description',esc(row('MAKTX'))],['Material',esc(MATS[p.mat].name)],['Net weight',esc(row('NTGEW'))+' kg'],
   ['Match',f(s.ps*100,1)+'%',1],['Parent',`${esc(par.matnr)}<small>${esc(par.maktx)}</small>`],['Lead time',`${s.pl.lt} days`,1],['Price',`${eur(s.price)}<small>${pct(s.price,par.price)}</small>`,1]].map(x=>`<div><dt>${x[0]}</dt><dd${x[2]?' class="num"':''}>${x[1]}</dd></div>`).join('');
  draw();
  $('parH').textContent=s.dup.length?`${s.dup[0].c.matnr} already ${changes(s.dup[0].c).length?'covers almost the same part':'exists'}`:`Closest parent: ${s.ranked[0].c.matnr}, ${f(s.ranked[0].s*100,1)}% match`;
@@ -506,28 +509,30 @@ function render(){const s=S0,par=s.par,open=s.decN-s.okN;
  $('hm').innerHTML=hm.join('')+`<div class="f sm mut">${p.d?'':'This part has no bore, so this shows an example: '}Ø${nn(bd)} × ${nn(bt)} mm. The dearest combination costs ${f(hx/hn,1)} times the cheapest.</div>`;
  // release
  s.relL=s.reuse?'Confirm reuse':s.hold.length?'Put on hold':'Release proposal';const who=listed(s.hold.map(h=>h.who));
- $('relBox').innerHTML=released?`<div class="conf${s.hold.length?' wait':''}" id="conf" tabindex="-1"><div class="sm">${s.hold.length?`On hold, waiting on ${who}`:s.reuse?`Reuse of ${esc(par.matnr)} confirmed`:'Released, ready for upload to SAP'}</div><div class="num">${esc(released)}</div><div class="sm">${s.reuse?`No new number was created. ${esc(par.matnr)} stays at ${eur(s.price)}.`:`${esc(s.nm)}, ${esc(row('MAKTX'))}${s.hold.some(h=>h.who==='costing')?'':', '+eur(s.price)}${s.hold.length?'. Not ready for SAP yet. Fields that are still waiting stay empty in the files.':''}`}</div><div class="rel"><button type="button" class="pri" data-dl="json">Download JSON</button><button type="button" data-dl="csv">Download CSV</button></div></div>`
-  :`<div class="rel"><button type="button" class="pri" id="relB">${s.relL}</button><span class="sm" ${bad||open?'style="color:var(--hu)"':''}>${bad?'Fix the part values first.':open?`${open} decision${open>1?'s':''} still open. <a href="#s-master" style="color:inherit">Go to decisions</a>`:s.hold.length?`Your answers pass this on to ${who}. It can't go to SAP until that is done.`:'All decisions are made.'}</span></div>`;
+ $('relBox').innerHTML=released?`<div class="conf${s.hold.length?' wait':''}" id="conf" tabindex="-1"><div class="sm">${s.hold.length?`On hold, waiting on ${who}`:s.reuse?`Reuse of ${esc(par.matnr)} confirmed`:'Demo proposal released; not sent to SAP'}</div><div class="num">${esc(released)}</div><div class="sm">Recorded by ${esc(releasedBy)}. ${s.reuse?`No new number was created. ${esc(par.matnr)} stays at ${eur(s.price)}.`:`${esc(row('MAKTX'))}${s.hold.some(h=>h.who==='costing')?'':', '+eur(s.price)}. Official material number pending SAP allocation.${s.hold.length?' Fields that are still waiting stay empty in the files.':''}`}</div><div class="rel"><button type="button" class="pri" data-dl="json">Download JSON</button><button type="button" data-dl="csv">Download CSV</button></div></div>`
+   :`<div class="rel"><button type="button" class="pri" id="relB">${s.relL}</button><span class="sm" ${bad||open?'style="color:var(--hu)"':''}>${bad?'Fix the part values first.':open?`${open} decision${open>1?'s':''} still open. <a href="#s-master" style="color:inherit">Go to decisions</a>`:s.hold.length?`Your answers pass this on to ${who}. It can't go to SAP until that is done.`:$('reviewer').value.trim()?'All decisions are made.':'Enter your name to record this demo approval.'}</span></div>`;
  action();agentEnd();out()}
 // files carry plain values: real numbers, SAP codes without their explanation, and null for anything not settled
 const NUMF=new Set(['VOLUM','NTGEW','BRGEW','VGW01','VGW02','DEMAND','BSTFE','EISBE','MINBE','DZEIT','STPRS']);
 const plain=(fl,v)=>v==='open'||v==='—'?null:NUMF.has(fl)?+String(v).replace(/,/g,''):fl==='DISLS'||fl==='BESKZ'?String(v).split(' ')[0]:v;
-const val=x=>x.wait?null:plain(x.fl,x.v);
+const val=x=>x.wait||(x.fl==='MATNR'&&!S0.reuse)||Object.entries(DEFER).some(([k,d])=>S0.D0[k]&&!dec[k]&&d[2].includes(x.fl))?null:plain(x.fl,x.v);
 function payload(){const s=S0,seg={};s.rows.forEach(x=>{(seg[x.tb]=seg[x.tb]||{})[x.fl]=val(x)});
- return{proposal_id:released||'DRAFT',status:released?(s.hold.length?'ON_HOLD':'RELEASED_FOR_UPLOAD'):'DRAFT',waiting_on:s.hold.map(h=>h.who),action:s.reuse?'REUSE_EXISTING':dec.low&&dec.low.c===1?'ROUTE_TO_MANUAL_CREATION':'CREATE',parent:{matnr:s.par.matnr,geometric_similarity:+s.ps.toFixed(4)},
+ if(bad)return{proposal_id:proposalId,status:'INVALID_INPUT',error:bad[1],sap_sync_status:'NOT_SENT'};
+ return{proposal_id:proposalId,created_at:createdAt,status:released?(s.hold.length?'ON_HOLD':'RELEASED'):'DRAFT',released_by:released?releasedBy:null,approval_identity:'DEMO_NAME',sap_sync_status:'NOT_SENT',material_number_status:s.reuse?'EXISTING':'PENDING_SAP_ALLOCATION',waiting_on:s.hold.map(h=>h.who),action:s.reuse?'REUSE_EXISTING':dec.low&&dec.low.c===1?'ROUTE_TO_MANUAL_CREATION':'CREATE',parent:{matnr:s.par.matnr,geometric_similarity:+s.ps.toFixed(4)},
   segments:seg,price_derivation:{parent_price:s.par.price,realised_markup:+s.mk.toFixed(3),deltas:Object.fromEntries(s.deltas.map(x=>[x.k,+x.v.toFixed(2)])),proposed:+s.price.toFixed(2)},
   decisions:Object.entries(s.D0).map(([k,d])=>({id:k,question:d.q,answer:dec[k]?d.o[dec[k].c]:null})),
   derivation_log:s.rows.map(x=>({field:`${x.tb}-${x.fl}`,value:val(x),group:x.g,reason:x.w}))}}
 function csv(){const q=v=>{if(typeof v==='number')return v;v=String(v??'');if(/^[=+@\-]/.test(v)&&v.length>1&&isNaN(v))v="'"+v;return'"'+v.replace(/"/g,'""')+'"'};return['table,field,attribute,proposed_value,parent_value,group,reasoning',...S0.rows.map(x=>[x.tb,x.fl,x.l,val(x),plain(x.fl,x.pv),x.g,x.w].map(q).join(','))].join('\n')}
-const text=k=>k==='json'?JSON.stringify(payload(),null,2):csv();
+const text=k=>bad?JSON.stringify(payload(),null,2):k==='json'?JSON.stringify(payload(),null,2):csv();
 function out(){$('out').textContent=text(outFmt);$('cpS').textContent=''}
-function save(k){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([(k==='csv'?'﻿':'')+text(k)],{type:k==='json'?'application/json':'text/csv;charset=utf-8'}));a.download=`${released||'draft'}.${k}`;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),2000)}
+function save(k){if(bad)return;const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([(k==='csv'?'﻿':'')+text(k)],{type:k==='json'?'application/json':'text/csv;charset=utf-8'}));a.download=`${proposalId}.${k}`;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),2000)}
 const go=(el,foc)=>{el.scrollIntoView({block:'start'});(foc||el).focus({preventScroll:true})};
-function release(){if(bad||S0.decN>S0.okN||released)return;released='VP-'+(d=>String(d.getFullYear()).slice(2)+String(d.getMonth()+1).padStart(2,'0')+String(d.getDate()).padStart(2,'0'))(new Date())+'-'+String(Math.floor(Math.random()*9000+1000));render();go($('conf'))}
+function release(){if(bad||S0.decN>S0.okN||released)return;if(!$('reviewer').value.trim()){go($('reviewer'));return}released=proposalId;releasedBy=$('reviewer').value.trim();render();go($('conf'))}
+$('reviewer').addEventListener('input',()=>{if(released){proposalId=newId();createdAt=new Date().toISOString();released=null;releasedBy=null}render()});
 document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const d=b.dataset;
- if(d.d){dec[d.d]={c:+d.c};released=null;run();document.querySelector(`[data-d="${d.d}"][data-c="${d.c}"]`)?.focus({preventScroll:true})}
+ if(d.d){if(released){proposalId=newId();createdAt=new Date().toISOString()}dec[d.d]={c:+d.c};released=null;run();document.querySelector(`[data-d="${d.d}"][data-c="${d.c}"]`)?.focus({preventScroll:true})}
  else if(d.g){gtab=d.g;full=false;render();document.querySelector(`[data-g="${d.g}"]`).focus({preventScroll:true})}
- else if(d.m){clearRun();parOv=d.m;dec={};released=null;run();go($('s-part'),$('actB'))}
+ else if(d.m){clearRun();proposalId=newId();createdAt=new Date().toISOString();parOv=d.m;dec={};released=null;run();go($('s-part'),$('actB'))}
  else if(d.x){outFmt=d.x;document.querySelectorAll('[data-x]').forEach(x=>x.setAttribute('aria-pressed',x===b));out()}
  else if(d.dl)save(d.dl);
  else if(b.id==='more'){full=!full;render()}
@@ -555,7 +560,7 @@ function plan(){const s=S0,par=s.par,top=s.ranked[0],st=[],add=(tool,why,res,ask
  return st}
 function clearRun(){runNo++;agDone=false;$('s-agent').hidden=true;$('agT').innerHTML='';$('agE').innerHTML='';$('agRun').disabled=false}
 async function runAgent(){if(bad){go($('fd'),$('d_'+bad[0]));return}
- clearRun();dec={};released=null;run();const me=runNo,st=plan();$('s-agent').hidden=false;$('agRun').disabled=true;go($('s-agent'),$('agH'));
+ clearRun();proposalId=newId();createdAt=new Date().toISOString();dec={};released=null;run();const me=runNo,st=plan();$('s-agent').hidden=false;$('agRun').disabled=true;go($('s-agent'),$('agH'));
  for(let i=0;i<st.length;i++){await wait(calm.matches?0:i?650:350);if(me!==runNo)return;const x=st[i];
   $('agT').insertAdjacentHTML('beforeend',`<li class="${x.ask?'ask':''}"><span class="n">${i+1}</span><code>${x.tool}</code><div><p>${esc(x.why)}</p><p class="mut sm">${esc(x.res)}</p></div></li>`)}
  await wait(calm.matches?0:400);if(me!==runNo)return;agDone=true;$('agRun').disabled=false;agentEnd()}
@@ -598,7 +603,7 @@ addEventListener('scroll',()=>{if(!tick)tick=requestAnimationFrame(spy)},{passiv
 const mq=matchMedia('(max-width:900px)'),fold=()=>{$('fd').open=!mq.matches};mq.addEventListener('change',fold);fold();small.addEventListener('change',render);
 function roi(){const v=id=>Math.max(0,+$(id).value||0),yr=v('r_n')*250,dups=Math.round(yr*Math.min(100,v('r_dup'))/100),hrs=Math.round((yr-dups)*v('r_min')/60),lab=hrs*v('r_rate'),dc=dups*v('r_dupc');
  const big=x=>x>=1e6?`€${f(x/1e6,1)} million`:'€'+f(x);
- $('roiH').textContent=`About ${big(lab+dc)} a year with these inputs`;
+ $('roiH').textContent=`Illustrative potential: ${big(lab+dc)} a year with these assumptions`;
  $('roiK').innerHTML=[['Duplicate numbers avoided a year',f(dups),`${big(dc)} less maintenance, stock and purchasing`],['Hours saved a year',f(hrs),`${big(lab)} of master data and quoting work`],['Quote time',`${nn(v('r_q'))} days to minutes`,'The price is calculated when the request comes in']].map(x=>`<div class="k"><div class="sm mut">${x[0]}</div><div class="num">${x[1]}</div><div class="sm">${x[2]}</div></div>`).join('')}
 $('roiF').addEventListener('input',roi);roi();
 toForm();edit();inbox();spy();

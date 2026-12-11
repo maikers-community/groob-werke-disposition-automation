@@ -4,6 +4,8 @@
 
 Give VariantPilot a new part. The agent looks for duplicates, finds the part it descends from, derives the master data, plans it, prices it and builds the SAP proposal. What the data can't answer goes to a person. The agent proposes, a person releases.
 
+The Python app now includes validated CSV/JSON imports, durable workflows, revision-checked approvals, optional OIDC roles, and an evaluation runner. See [pilot setup and limits](docs/pilot-readiness.md) and the [three-minute judging walkthrough](docs/judging-demo.md). The standalone HTML remains an illustrative offline demo with its own synthetic engine.
+
 ![The agent's steps for one part, ending at two decisions for a person](docs/screenshot.png)
 
 ## Demo
@@ -42,7 +44,7 @@ Click each example at the top of the demo and compare it with this table.
 Then go through one example from start to finish:
 
 1. Click **Next decision** and choose an answer. Repeat until no decisions are open.
-2. Click **Release proposal**. You get a proposal ID and can download the result as JSON or CSV.
+2. Enter your name in the SAP proposal section, then click **Release proposal**. You get a unique proposal ID and can download JSON or CSV. The name is a demo label, not authentication; official material numbers remain pending SAP allocation.
 3. Change an answer to one that hands the work on, such as "Send to costing for review". The button becomes **Put on hold**, and the proposal waits instead of being released.
 
 Also try your own part: change the material, the bore or any other value, and watch the drawing, price and decisions update. A size that can't be made, such as a bore wider than the part, shows a message instead of a price.
@@ -76,24 +78,25 @@ A duplicate stops the run, and the agent recommends the existing number. Without
 **Guardrails.** These are enforced in code, so they hold whatever a language model says:
 - The agent can't release anything. No tool does that, and a release needs a person's name.
 - The agent can't answer its own questions. A proposal can't be built until every open question is in the human inbox, and open fields stay empty.
-- Proposal values come only from the tools. If the agent's text contains a number that no tool returned, the text is rejected.
+- Proposal values and decision-critical explanations come from structured tool results. Model-authored prices, release claims and known-question wording are not trusted as facts, even if their numbers occur elsewhere in the input.
 - Tool inputs are checked, and the part can't be changed along the way.
-- A run has at most 12 steps. If the model fails, stops early or runs out of steps, the offline agent finishes the part and the trace says so.
+- Each planner gets at most 12 steps. Model calls default to a 30-second timeout, with a 90-second budget checked between calls. If the model fails, stops early or runs out of budget, the offline agent takes over and the trace says so.
+- Backend validation rejects impossible geometry regardless of which interface supplied it. Released Python proposals have immutable saved revisions; stale concurrent decisions are refused.
 
 ## The problem
 A manufacturer releases about 1,000 new part numbers a day, and almost all of them are variants of parts that already exist. The ERP treats each one as a blank slate. Text search can't see geometry, so duplicates get created, parent lineage is lost, and master data, planning parameters and prices are re-derived by hand every time, by different people, with different results.
 
 ## Our solution
-VariantPilot sits between CAD check-in and SAP release. There is no parallel database. These are the methods behind the agent's tools.
+VariantPilot models the workflow between CAD check-in and SAP release. Python stores proposal history locally; an eventual integration keeps SAP as the material master. These are the methods behind the agent's tools.
 
-1. **Geometric parent and duplicate detection.** Parts are matched on shape (envelope, bore-to-size ratio, bore depth, hole pattern), not on description. If geometry is ≥98.5% identical and material and tolerance are the same, creation is blocked and the existing number is reused. Below about 70% the part is routed as a new design.
+1. **Geometric parent and duplicate detection.** Parts are ranked using geometric descriptors rather than descriptions. In Python, only exact supported dimensions, material and tolerance block creation; near matches at ≥98.5% raise a human identity review. The parent threshold is 72% in Python and 70% in the illustrative web demo. Full drawing/revision identity is not established by these descriptors.
 2. **Three buckets for every attribute.**
    - *Auto-inherit*: copied silently from the parent (unit, procurement type, plant, MRP controller, classification, and material group and vendor when the material is unchanged).
    - *Delta-derive*, with the reasoning shown: number, description, weight (density × volume), routing times, lead time, MRP type, lot size, safety stock, reorder point and price.
    - *Human-decide*, only when the data can't answer: a new vendor after a material swap, a tolerance/material combination never produced before, comparable parts that disagree on demand, a price move of more than 35%, or a likely duplicate.
 3. **Planning parameters from comparable parts.** Demand is the similarity-weighted median of the 5 closest parts. Lot size is EOQ using the part's own setup cost. Safety stock is 1.65 × σ × √(lead time). The MRP type (reorder point vs MRP) comes from demand level and variability. Lead time is the parent's real goods-receipt median plus the modelled change in raw-material and run time.
 4. **Context-aware delta pricing.** Price = parent price + cost deltas, valued at the parent's realised markup. Bore cost depends on material machinability × tolerance × depth ratio *together*: peck and gun drilling, reaming and honing, and tight tolerances costing more in hard, deep bores. Setup is amortised over the lot, and inspection and the raw blank are costed. The web demo shows a heatmap of how far flat per-feature rates are wrong.
-5. **SAP fit.** The output is a `BAPI_MATERIAL_SAVEDATA`-shaped payload (HEADDATA, CLIENTDATA, PLANTDATA, VALUATIONDATA) plus a derivation log. Release is blocked while decisions are open. If an answer hands the work on, for example to costing or sourcing, the proposal goes on hold and those fields stay empty.
+5. **SAP-oriented proposals.** The output contains `BAPI_MATERIAL_SAVEDATA`-shaped sections plus a derivation log. It is not a ready-to-execute SAP transaction. Official material numbers remain pending allocation and exports state `NOT_SENT`. Open or deferred decisions prevent release and leave affected fields empty.
 6. **Business impact calculator.** Enter duplicate rate, minutes saved, hourly rate and cost per duplicate to see annual impact in the company's own terms.
 
 ## Walkthrough
@@ -112,7 +115,7 @@ There are two ways to run VariantPilot. Use the web demo to try it; use the Pyth
 | | Web demo | Python version |
 |---|---|---|
 | What it is | The full demo in one file | The agent in Python, offline or with a language model, with a Streamlit app and a command line. Its engine is simpler than the web demo's. It has its own made-up parts, so numbers and prices differ |
-| You need | A web browser | Python 3.9 or newer |
+| You need | A web browser | Python 3.13 for the tested dependency snapshot |
 | Install | Nothing | Three packages, usually a few minutes |
 
 ### Option 1: Web demo (no install)
@@ -130,7 +133,7 @@ python3 --version     # Mac and Linux
 python --version      # Windows
 ```
 
-You need 3.9 or newer. If the command isn't found, install Python from [python.org/downloads](https://www.python.org/downloads/). On Windows, tick **Add python.exe to PATH** in the installer.
+Use Python 3.13 for the tested dependency snapshot. If the command isn't found, install Python from [python.org/downloads](https://www.python.org/downloads/). On Windows, tick **Add python.exe to PATH** in the installer.
 
 **2. Get the code.** Either download the ZIP as in Option 1, or clone it:
 
@@ -150,14 +153,14 @@ Mac and Linux:
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-pip install -r requirements.txt
+pip install -r requirements.lock
 ```
 
 Windows (PowerShell):
 ```powershell
 python -m venv .venv
 .venv\Scripts\Activate.ps1
-pip install -r requirements.txt
+pip install -r requirements.lock
 ```
 
 Your prompt now starts with `(.venv)`. When you open a new terminal later, move into the folder and run only the `activate` line again before step 4.
@@ -174,6 +177,10 @@ Your browser opens at http://localhost:8501. If it doesn't, open the **Local URL
 - **Agent**: click **Run agent** and watch the steps. Enter your name, answer the questions, then click **Release**. You can download the SAP JSON at any time.
 - **Agent inbox**: click **Work through the queue** to sort 25 requests, then open any of them.
 - **All derived values**: the full record, planning, price and SAP payload without the agent.
+- **Import requests**: upload CSV/JSON descriptors and optionally a historical catalogue; processing uses the shared Python engine offline.
+- **Saved workflows**: resume persisted decisions, release a reviewed proposal, and export revision history after a restart.
+
+The default local store is `.variantpilot/workflows.sqlite3`. Typed names are demo attribution. For authenticated access, configure the OIDC provider and server-side reviewer/approver lists described in [pilot setup](docs/pilot-readiness.md).
 
 To stop the app, press **Ctrl+C** in the terminal.
 
@@ -182,6 +189,8 @@ To stop the app, press **Ctrl+C** in the terminal.
 ```bash
 python agent_cli.py --example variant
 python agent_cli.py --inbox 25
+python agent_cli.py --file examples/requests.csv --json --offline --db .variantpilot/workflows.sqlite3
+python evaluate.py examples/evaluation.synthetic.json
 ```
 
 The first command prints each step for one part. The examples are `duplicate`, `variant`, `swap` and `new`. The second works through 25 requests and prints them sorted by result, with the open questions.
@@ -208,7 +217,7 @@ This is optional. The agent works with OpenAI, and with any other server that of
    For example, for OpenAI:
 
    ```bash
-   VP_LLM_MODEL=gpt-6-luna
+   VP_LLM_MODEL=your-enabled-model
    VP_LLM_API_KEY=your-key
    ```
 
@@ -226,10 +235,21 @@ With a hosted model, the part data goes to that provider, and they may charge fo
 **Run the tests**
 
 ```bash
-python -m unittest discover tests
+python -m unittest discover -s tests -v
+python evaluate.py examples/evaluation.synthetic.json
 ```
 
-They cover the guardrails and the live agent, using a small mock server instead of a real model.
+These cover the engine, agent guardrails, approval roles, persistence, concurrent revisions, backup/reload, imports, evaluation, and Streamlit workflows. Provider behavior is tested with a mock server; it does not certify real-model compatibility or output quality. The included evaluation cases are public synthetic regressions, not a customer benchmark.
+
+Run the browser regressions separately:
+
+```bash
+pip install -r requirements-browser.txt
+python -m playwright install chromium --only-shell
+python -m unittest discover -s browser_tests -v
+```
+
+GitHub Actions is configured to run Python checks on Linux/macOS and the offline Chromium workflow checks on pushes and pull requests. `requirements.lock` records exact runtime versions; `requirements.txt` is the compatible update input. Review dependency changes and rerun the suites when updating the snapshot.
 
 **Troubleshooting**
 - `pip` or `streamlit` not found: the virtual environment isn't active. Run the `activate` line from step 3 again.
@@ -249,6 +269,11 @@ They cover the guardrails and the live agent, using a small mock server instead 
 | `demo_cli.py` | Raw engine results for three parts |
 | `.env.example` | Settings for a language model |
 | `tests/` | Tests for the agent |
+| `storage.py`, `workflow_cli.py` | SQLite workflows, immutable revision history, optimistic concurrency and backups |
+| `access.py` | Demo attribution and server-verified OIDC approval roles |
+| `data_io.py`, `evaluate.py` | Validated imports and labelled evaluation tooling |
+| `examples/` | Synthetic import and evaluation fixtures |
+| `browser_tests/` | Offline Chromium workflow, export, validation and mobile-layout tests |
 
 ## Data
-All catalogue data (parts, vendors, prices, demand) is synthetic and generated from a fixed seed. In production, the catalogue and CAD descriptors come from PLM/SAP, and proposals go back through BAPI/IDoc after a person releases them.
+The bundled catalogue (parts, vendors, prices, demand) is synthetic and generated from a fixed seed. Imported data is supplied by the operator. There is no implemented PLM/CAD ingestion or SAP write-back connector. A real pilot still needs permitted manufacturer data, held-out evaluation, configured identity, deployment checks, and a sandbox-tested SAP adapter; see [the readiness boundary](docs/pilot-readiness.md#external-work-still-needed-before-operational-deployment).

@@ -1,14 +1,44 @@
 import json
+import os
 import time
+from pathlib import Path
 
 import pandas as pd
 import streamlit as st
 
-from agent import (NOTE, OUTCOME_LABELS, READY, DispositionAgent, backend_from_settings, field_label, run_inbox,
-                   sample_inbox)
-from engine import CATALOGUE, MATERIAL_PROPS, TOLERANCE_MULTIPLIER, derive_variant_record
+from access import Actor, actor_from_claims, auth_required
+from agent import (NOTE, OUTCOME_LABELS, READY, AgentRun, DispositionAgent, backend_from_settings, field_label, run_inbox,
+                    sample_inbox)
+from data_io import parse_catalogue, parse_requests
+from engine import CATALOGUE, MATERIAL_PROPS, TOLERANCE_MULTIPLIER, derive_variant_record, validate_part
+from storage import WorkflowStore
 
 st.set_page_config(page_title="VariantPilot", layout="wide")
+
+IDENTITY = None
+if auth_required():
+    if not st.user.to_dict().get("is_logged_in", False):
+        st.title("Sign in to VariantPilot")
+        if st.button("Sign in"):
+            st.login()
+        st.stop()
+    try:
+        IDENTITY = actor_from_claims(st.user.to_dict())
+    except PermissionError as exc:
+        st.error(str(exc))
+        if st.button("Sign out"):
+            st.logout()
+        st.stop()
+    if not IDENTITY.permissions:
+        st.error("This account has not been granted access. Contact the application administrator.")
+        if st.button("Sign out"):
+            st.logout()
+        st.stop()
+    st.sidebar.caption(f"Signed in as {IDENTITY.name}")
+    if st.sidebar.button("Sign out"):
+        st.logout()
+
+STORE = WorkflowStore(os.environ.get("VP_DB_PATH", str(Path(__file__).parent / ".variantpilot" / "workflows.sqlite3")))
 
 PRESETS = {
     "Larger bore, tight IT7 tolerance": (120.0, 80.0, 15.0, 14.0, 15.0, "AL6061", "IT7"),
@@ -83,14 +113,31 @@ part = {
 st.title("VariantPilot, a disposition agent")
 st.write("The agent works through a new part, proposes the SAP record and asks a person what the data can't answer. "
          "It never releases anything itself.")
+st.caption("Proposals are saved locally. Official material numbers await SAP allocation; no data is sent to SAP.")
+if not auth_required():
+    st.caption("Local demo mode: typed names label decisions but are not authenticated identities.")
 
 
 def part_error():
-    if bore_diameter_mm >= min(length_mm, width_mm):
-        return "The bore must be smaller than the part's length and width. Reduce the bore diameter."
-    if bore_depth_mm > height_mm:
-        return f"The bore can't be deeper than the part ({height_mm:g} mm). Reduce the bore depth."
+    try:
+        validate_part(part)
+    except ValueError as exc:
+        return str(exc)
     return None
+
+
+def saved_action(run, action, *args):
+    """Do not change the displayed state unless the durable, revision-checked save succeeds."""
+    changed = AgentRun.restore(run.snapshot())
+    changed.revision = run.revision
+    try:
+        getattr(changed, action)(*args)
+        STORE.save(changed)
+    except (ValueError, PermissionError) as exc:
+        st.error(str(exc))
+        return
+    run.__dict__.update(changed.__dict__)
+    st.rerun()
 
 
 def show_step(step):
@@ -113,9 +160,11 @@ def show_result_of(run, key):
     if run.proposal is None:
         return
     released = run.proposal["status"] == "RELEASED"
-    person = st.text_input("Your name", key=f"{key} person", disabled=released,
-                           help="Answers and the release are recorded with the name of the person who made them.")
-    if not person.strip() and not released:
+    person = IDENTITY if IDENTITY else st.text_input("Your name", key=f"{key} person", disabled=released,
+                           help="Local demo attribution only. Configure OIDC for authenticated approvals.")
+    may_answer = "answer" in person.permissions if isinstance(person, Actor) else bool(person.strip())
+    may_release = "release" in person.permissions if isinstance(person, Actor) else bool(person.strip())
+    if not may_answer and not released:
         st.caption("Enter your name to answer questions or release the proposal.")
     if run.inbox:
         st.subheader("Questions for a person")
@@ -126,9 +175,8 @@ def show_result_of(run, key):
             for i, option in enumerate(d.options):
                 chosen = d.answer == option["label"]
                 if st.button(("✓ " if chosen else "") + option["label"], key=f"{key} {d.field} {i}", type="primary" if chosen else "secondary",
-                             disabled=released or not person.strip()):
-                    run.answer(d.field, option["label"], person)
-                    st.rerun()
+                              disabled=released or not may_answer):
+                    saved_action(run, "answer", d.field, option["label"], person)
             if d.answer:
                 st.caption(f"Answered by {d.answered_by}.")
     st.subheader("Proposal")
@@ -143,15 +191,21 @@ def show_result_of(run, key):
         st.info("Nothing is open. A person can release it.")
     c1, c2 = st.columns(2)
     if not released and c1.button("Release", type="primary", key=f"{key} release",
-                                  disabled=run.outcome != READY or not person.strip()):
-        run.release(person)
-        st.rerun()
-    c2.download_button("Download SAP JSON", json.dumps(run.proposal, indent=2, ensure_ascii=False),
-                       f"{run.proposal['proposal_id']}.json", "application/json", key=f"{key} json")
+                                  disabled=run.outcome != READY or not may_release):
+        saved_action(run, "release", person)
+    c2.download_button("Download proposal JSON", json.dumps(run.proposal, indent=2, ensure_ascii=False),
+                        f"{run.proposal['proposal_id']}.json", "application/json", key=f"{key} json")
+    st.caption(f"Saved revision {run.revision}. SAP status: {run.proposal['sap_sync_status']}.")
+    with st.expander("Decision audit"):
+        st.json(run.audit)
 
 
 def show_agent():
-    backend = backend_from_settings()
+    try:
+        backend = backend_from_settings()
+    except ValueError as exc:
+        st.error(str(exc))
+        return
     st.caption(f"**{backend.label}**. " + (
         "A language model chooses the steps. Part data goes to the server you set up." if backend.name == "live" else
         "A fixed planner chooses the steps. It needs no API key and nothing leaves this computer."))
@@ -171,6 +225,7 @@ def show_agent():
                 show_step(step)
                 if backend.name == "offline":
                     time.sleep(0.5)  # the offline planner is too fast to follow otherwise
+        STORE.save(run)
         st.session_state.update(run=run, run_part=part, run_id=st.session_state.get("run_id", 0) + 1)
         st.rerun()
     run = st.session_state.get("run")
@@ -189,6 +244,9 @@ def show_inbox():
     n = st.slider("Requests", 5, 200, 25, 5)
     if st.button("Work through the queue", type="primary"):
         st.session_state.triage = run_inbox(sample_inbox(n))
+        for item in st.session_state.triage["items"]:
+            if item["run"]:
+                STORE.save(item["run"])
         st.session_state.triage_id = st.session_state.get("triage_id", 0) + 1
     result = st.session_state.get("triage")
     if not result:
@@ -196,8 +254,8 @@ def show_inbox():
     items = result["items"]
     st.caption(f"{result['total']} requests worked through in {result['seconds']:.2f} s by the offline agent. "
                "The queue always runs offline here, because a language model would need many calls.")
-    shown = [k for k in OUTCOME_LABELS if result["counts"][k]]
     now = {k: sum((i["run"].outcome if i["run"] else i["outcome"]) == k for i in items) for k in OUTCOME_LABELS}
+    shown = [k for k in OUTCOME_LABELS if now[k]]
     for col, k in zip(st.columns(len(shown)), shown):
         col.metric(OUTCOME_LABELS[k], now[k])
 
@@ -306,25 +364,80 @@ def show_result():
         st.caption(f"Cost differences are valued at the parent's realised markup of {markup:.2f}.")
 
     with t_sap:
-        st.subheader("SAP payload")
+        st.subheader("Engine preview — not an approved export")
         if human:
             st.info(f"{len(human)} open decision{'s' if len(human) != 1 else ''} to settle before this is released.")
         payload = json.dumps(result["sap_bapi_payload"], indent=2)
-        st.download_button("Download JSON", payload, "BAPI_MATERIAL_SAVEDATA.json", "application/json", type="primary")
+        st.caption("Use the Agent tab to resolve decisions and download the revision-controlled proposal.")
         st.code(payload, language="json")
 
 
-agent_tab, inbox_tab, engine_tab = st.tabs(["Agent", "Agent inbox", "All derived values"])
+def show_imports():
+    st.subheader("Import CAD-derived descriptors")
+    st.write("Upload CSV or JSON using the fields in examples/requests.csv. This imports descriptors, not CAD geometry files.")
+    requests_file = st.file_uploader("Part requests", type=["csv", "json"], key="requests import")
+    catalogue_file = st.file_uploader("Historical catalogue (optional)", type=["csv", "json"], key="catalogue import")
+    st.caption("Without a historical catalogue, matching uses the synthetic demonstration catalogue. Imports run offline.")
+    if requests_file and st.button("Process imported requests", type="primary"):
+        try:
+            requests = parse_requests(requests_file.getvalue(), requests_file.name)
+            catalogue = parse_catalogue(catalogue_file.getvalue(), catalogue_file.name) if catalogue_file else None
+            result = run_inbox(requests, catalogue=catalogue)
+            for item in result["items"]:
+                if item["run"]:
+                    STORE.save(item["run"])
+            st.session_state.import_result = result
+        except ValueError as exc:
+            st.error(str(exc))
+    result = st.session_state.get("import_result")
+    if result:
+        table([{"Request": item["request_id"], "Result": OUTCOME_LABELS[item["outcome"]],
+                "Proposal ID": item["run"].run_id if item["run"] else "", "Explanation": item["explanation"]}
+               for item in result["items"]])
+        st.info("Open Saved workflows to review decisions, release a proposal, or export its JSON.")
+
+
+def show_saved():
+    st.subheader("Saved workflows")
+    rows = STORE.list_runs()
+    if not rows:
+        st.info("Run the agent or import requests to save the first workflow.")
+        return
+    by_id = {row["run_id"]: row for row in rows}
+    chosen = st.selectbox("Saved run", list(by_id), format_func=lambda key: f"{key} · {by_id[key]['status']}")
+    session_key = f"saved workflow {chosen}"
+    reload = st.button("Reload saved workflow")
+    try:
+        if session_key not in st.session_state or reload:
+            st.session_state[session_key] = STORE.load(chosen)
+        run = st.session_state[session_key]
+    except ValueError as exc:
+        st.error(str(exc))
+        return
+    if run.revision != by_id[chosen]["revision"]:
+        st.warning("A newer revision is saved. Reload this workflow before deciding.")
+    st.caption(f"Created {run.created_at} · {run.mode}")
+    show_result_of(run, f"saved {chosen}")
+    st.download_button("Download revision history", json.dumps(STORE.history(chosen), indent=2),
+                       f"{chosen}-history.json", "application/json")
+
+
+agent_tab, inbox_tab, engine_tab, import_tab, saved_tab = st.tabs(
+    ["Agent", "Agent inbox", "All derived values", "Import requests", "Saved workflows"])
 with agent_tab:
     show_agent()
 with inbox_tab:
     show_inbox()
 with engine_tab:
     show_result()
+with import_tab:
+    show_imports()
+with saved_tab:
+    show_saved()
 
 st.divider()
 st.subheader("Business impact")
-st.caption("1,000 new part numbers a day, 250 working days a year.")
+st.caption("Illustrative scenario, not measured savings: 1,000 new part numbers a day, 250 working days a year.")
 c1, c2, c3 = st.columns(3)
 dup_rate = c1.slider("Duplicate rate today (%)", 5, 50, 20)
 mins_saved = c2.slider("Minutes saved per variant", 5, 45, 18)
