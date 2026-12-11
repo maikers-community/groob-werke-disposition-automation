@@ -13,6 +13,40 @@ The drawing shows the new part over its parent, with dimensions and a list of wh
 
 [Sharper MP4 version](docs/demo.mp4)
 
+## How to test it
+You need a computer with a web browser. There is nothing to install.
+
+1. On this page, click the green **Code** button, then **Download ZIP**.
+2. Unzip the file.
+3. Open the folder and double-click `web_demo.html`. It opens in your browser.
+
+### What to try
+Click each example at the top of the demo and compare it with this table.
+
+| Example | What you should see |
+|---|---|
+| Larger bore | A variant of part 400110, with one decision about annual demand |
+| Material swap to stainless | The same shape as part 400174, with two decisions: the supplier and a price 108% above the parent |
+| Near-duplicate | A warning that part 400202 already exists. Choose to reuse it and no new number is created |
+| Deep, tight bore in 42CrMo4 | A variant of part 400146, with three decisions: supplier, routing and heat treatment |
+| Longer shaft, more holes | A variant of part 400138 that is ready to release, with nothing to decide |
+| Unfamiliar geometry | No reliable parent, with four decisions |
+
+Then go through one example from start to finish:
+
+1. Click **Next decision** and choose an answer. Repeat until no decisions are open.
+2. Click **Release proposal**. You get a proposal ID and can download the result as JSON or CSV.
+3. Change an answer to one that hands the work on, such as "Send to costing for review". The button becomes **Put on hold**, and the proposal waits instead of being released.
+
+Also try your own part: change the material, the bore or any other value, and watch the drawing, price and decisions update. A size that can't be made, such as a bore wider than the part, shows a message instead of a price.
+
+All parts, prices and suppliers are made up, and nothing is sent to a real SAP system.
+
+### Found a problem?
+[Open an issue](https://github.com/maikers-community/groob-werke-disposition-automation/issues/new) and say which example or values you used, what you expected and what happened. A screenshot helps. You need a GitHub account for this.
+
+Developers can also run the Python version, see [Run it](#run-it).
+
 ## The problem
 A manufacturer releases about 1,000 new part numbers a day, and almost all of them are variants of parts that already exist. The ERP treats each one as a blank slate. Text search can't see geometry, so duplicates get created, parent lineage is lost, and master data, planning parameters and prices are re-derived by hand every time, by different people, with different results.
 
