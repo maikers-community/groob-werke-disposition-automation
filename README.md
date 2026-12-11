@@ -2,6 +2,8 @@
 
 **Hackathon Challenge 1:** New material numbers, variants, master data and price.
 
+![VariantPilot web demo](docs/screenshot.png)
+
 ## The problem
 A manufacturer releases about 1,000 new part numbers a day, and almost all of them are variants of parts that already exist. The ERP treats each one as a blank slate. Text search can't see geometry, so duplicates get created, parent lineage is lost, and master data, planning parameters and prices are re-derived by hand every time, by different people, with different results.
 
@@ -17,6 +19,11 @@ VariantPilot sits between CAD check-in and SAP release. It proposes; a person re
 4. **Context-aware delta pricing.** Price = parent price + cost deltas, valued at the parent's realised markup. Bore cost depends on material machinability × tolerance × depth ratio *together*: peck and gun drilling, reaming and honing, and tight tolerances costing more in hard, deep bores. Setup is amortised over the lot, and inspection and the raw blank are costed. The web demo shows a heatmap of how far flat per-feature rates are wrong.
 5. **SAP fit.** The output is a `BAPI_MATERIAL_SAVEDATA`-shaped payload (HEADDATA, CLIENTDATA, PLANTDATA, VALUATIONDATA) plus a derivation log. Release is blocked while decisions are open.
 6. **Business impact calculator.** Enter duplicate rate, minutes saved, hourly rate and cost per duplicate to see annual impact in the company's own terms.
+
+## Walkthrough
+Deep, tight bore in 42CrMo4: parent ranking, 3-bucket master record and the three decisions that reach a person.
+
+![VariantPilot full walkthrough](docs/screenshot-full.png)
 
 ## Run it
 ```bash
