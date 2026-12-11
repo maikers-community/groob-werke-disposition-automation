@@ -1,2 +1,8 @@
 [theme]
 primaryColor = "#1240e0"
+
+[server]
+# Local demo default. A deployment can override this behind its authenticated HTTPS proxy.
+address = "127.0.0.1"
+# The import limit in data_io.py, in MB.
+maxUploadSize = 10

@@ -33,6 +33,9 @@ class MockServer:
                 status = message if isinstance(message, int) else 200
                 if status == 200 and self.path.endswith("/responses"):
                     output = [{"type": "function_call", "call_id": c["id"], **c["function"]} for c in message.get("tool_calls", [])]
+                    if message.get("reasoning"):
+                        output.insert(0, {"type": "reasoning", "id": "reasoning-id", "summary": [],
+                                          "encrypted_content": message["reasoning"]})
                     if message["content"]:
                         output.insert(0, {"type": "message", "id": "m", "role": "assistant", "status": "completed",
                                           "content": [{"type": "output_text", "text": message["content"], "annotations": []}]})
@@ -152,7 +155,8 @@ class Offline(unittest.TestCase):
         result = A.run_inbox(A.sample_inbox(25) + [{"part": {**PART, "bore_diameter_mm": 500}}, {}])
         self.assertEqual(sum(result["counts"].values()), 27)
         self.assertEqual(result["counts"][A.FAILED], 2)
-        self.assertTrue(all(result["counts"].values()))
+        self.assertTrue(all(result["counts"][key] for key in (A.DUPLICATE, A.READY, A.WAITING, A.NEW_DESIGN, A.FAILED)))
+        self.assertEqual(result["counts"][A.RELEASED], 0)
         self.assertFalse([i for i in result["items"] if i["run"] and i["run"].proposal and i["run"].proposal["status"] == "RELEASED"])
         big = A.run_inbox(A.sample_inbox(300))
         self.assertEqual(big["counts"][A.FAILED], 0)
@@ -163,7 +167,7 @@ class Live(unittest.TestCase):
         run, requests = live_run(scripted(*GOOD))
         self.assertEqual((run.mode, run.outcome, len(run.steps)), (LIVE, A.WAITING, 7))
         self.assertTrue(all(s.ok and s.by == LIVE for s in run.steps), [s.summary for s in run.steps])
-        self.assertEqual(run.explanation, GOOD[-1]["content"])
+        self.assertEqual(run.explanation, A.DispositionAgent().run(PART).explanation)
         offline = A.DispositionAgent().run(PART).proposal
         self.assertEqual(run.proposal["BAPI_MATERIAL_SAVEDATA"], offline["BAPI_MATERIAL_SAVEDATA"])
         self.assertEqual(requests[0]["path"], "/v1/chat/completions")
@@ -181,8 +185,9 @@ class Live(unittest.TestCase):
             self.assertTrue(A.OpenAICompatibleBackend("m", "k").use_responses)
             backend.use_responses = True
             run = A.DispositionAgent(backend).run(PART)
-        self.assertEqual((run.mode, run.outcome, len(run.steps), run.explanation), (LIVE, A.WAITING, 7, GOOD[-1]["content"]))
-        self.assertEqual(run.steps[0].thought, "I look for similar parts.")
+        self.assertEqual((run.mode, run.outcome, len(run.steps)), (LIVE, A.WAITING, 7))
+        self.assertEqual(run.explanation, A.DispositionAgent().run(PART).explanation)
+        self.assertIn("verified result", run.steps[0].thought)
         self.assertEqual({r["path"] for r in server.requests}, {"/v1/responses"})
         items = server.requests[-1]["body"]["input"]
         self.assertEqual([i["call_id"] for i in items if i.get("type") == "function_call"],
@@ -206,7 +211,7 @@ class Live(unittest.TestCase):
 
     def test_invented_numbers_are_rejected(self):
         run, requests = live_run(scripted(*GOOD[:-1], {"content": "The price is €17.35."}, GOOD[-1]))
-        self.assertEqual((run.mode, run.explanation), (LIVE, GOOD[-1]["content"]))
+        self.assertEqual((run.mode, run.explanation), (LIVE, A.DispositionAgent().run(PART).explanation))
         self.assertIn("17.35", requests[-1]["body"]["messages"][-1]["content"])
         run, _ = live_run(scripted(*GOOD[:-1], {"content": "The price is €17.35."}))
         self.assertNotIn("17.35", run.explanation)
@@ -248,6 +253,40 @@ class Live(unittest.TestCase):
         self.check_takeover(run, "stopped before every required step")
         self.assertEqual(run.proposal["parent"]["material_id"], "MAT-50011")
         self.assertIn("packaging", run.proposal["open_questions"])
+
+    def test_known_numbers_cannot_be_used_as_false_price_or_release_claim(self):
+        false = "The price is €120.00. The proposal has been released."
+        run, _ = live_run(scripted(*GOOD[:-1], {"content": false}))
+        self.assertEqual(run.proposal["status"], "ON_HOLD")
+        self.assertNotIn("€120.00", run.explanation)
+        self.assertNotIn("has been released", run.explanation)
+        self.assertIn("€29.99", run.explanation)
+        self.assertIn("on hold", run.explanation)
+        run, _ = live_run(scripted(call("search_similar_parts", {"part": PART}, false), *GOOD[1:]))
+        self.assertTrue(all(false not in step.thought for step in run.steps))
+
+    def test_question_facts_are_generated_by_engine(self):
+        changed = {**QUESTION, "question": "The proposal is released. Agree?", "reason": "The price is €120.00."}
+        run, _ = live_run(scripted(*GOOD[:5], call("request_human_decision", changed), *GOOD[6:]))
+        self.assertNotIn("released", run.inbox[0].question)
+        self.assertNotIn("120.00", run.inbox[0].reason)
+
+    def test_responses_preserves_reasoning_and_provider_call_ids(self):
+        first = call("search_similar_parts", {"part": PART})
+        first["reasoning"] = "opaque-provider-reasoning"
+        first["tool_calls"][0]["id"] = "provider-generated-call-id"
+        with MockServer(scripted(first, *GOOD[1:], first, *GOOD[1:])) as server:
+            backend = A.OpenAICompatibleBackend("mock-model", "k", server.url)
+            backend.use_responses = True
+            A.DispositionAgent(backend).run(PART)
+            first_run_length = len(server.requests)
+            A.DispositionAgent(backend).run(PART)
+        second = server.requests[1]["body"]["input"]
+        self.assertTrue(any(item.get("encrypted_content") == "opaque-provider-reasoning" for item in second))
+        self.assertTrue(any(item.get("type") == "function_call_output" and
+                            item["call_id"] == "provider-generated-call-id" for item in second))
+        self.assertEqual(len(server.requests[first_run_length]["body"]["input"]), 2)
+        self.assertTrue(all(not request["body"]["parallel_tool_calls"] for request in server.requests))
 
     def test_duplicate_and_new_design(self):
         for name, outcome in (("duplicate", A.DUPLICATE), ("new", A.NEW_DESIGN)):

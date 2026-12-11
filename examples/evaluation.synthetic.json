@@ -1,0 +1,14 @@
+{
+  "dataset_kind": "synthetic_regression",
+  "note": "Public regression fixtures, not held-out customer data. No actual-cost labels or real-world accuracy claim.",
+  "cases": [
+    {"id": "exact", "expected": "DUPLICATE_BLOCKED", "expected_parent": "MAT-44812", "part": {"length_mm": 120, "width_mm": 80, "height_mm": 15, "bore_diameter_mm": 10, "bore_depth_mm": 15, "material_grade": "AL6061", "tolerance_class": "ISO2768-m"}},
+    {"id": "rotated", "expected": "DUPLICATE_BLOCKED", "expected_parent": "MAT-44812", "part": {"length_mm": 80, "width_mm": 120, "height_mm": 15, "bore_diameter_mm": 10, "bore_depth_mm": 15, "material_grade": "AL6061", "tolerance_class": "ISO2768-m"}},
+    {"id": "near-not-identical", "expected": "VARIANT_MATCHED", "expected_parent": "MAT-44812", "part": {"length_mm": 120.1, "width_mm": 80, "height_mm": 15, "bore_diameter_mm": 10, "bore_depth_mm": 15, "material_grade": "AL6061", "tolerance_class": "ISO2768-m"}},
+    {"id": "tight-bore", "expected": "VARIANT_MATCHED", "expected_parent": "MAT-44812", "part": {"length_mm": 120, "width_mm": 80, "height_mm": 15, "bore_diameter_mm": 14, "bore_depth_mm": 15, "material_grade": "AL6061", "tolerance_class": "IT7"}},
+    {"id": "material-swap", "expected": "VARIANT_MATCHED", "expected_parent": "MAT-44812", "part": {"length_mm": 120, "width_mm": 80, "height_mm": 15, "bore_diameter_mm": 12, "bore_depth_mm": 15, "material_grade": "STEEL-1.4301", "tolerance_class": "ISO2768-m"}},
+    {"id": "new-design", "expected": "NEW_DESIGN_REQUIRED", "part": {"length_mm": 450, "width_mm": 320, "height_mm": 110, "bore_diameter_mm": 65, "bore_depth_mm": 90, "material_grade": "STEEL-C45", "tolerance_class": "IT6"}},
+    {"id": "excessive-depth", "expected": "INVALID", "part": {"length_mm": 120, "width_mm": 80, "height_mm": 15, "bore_diameter_mm": 14, "bore_depth_mm": 1000, "material_grade": "AL6061", "tolerance_class": "IT7"}},
+    {"id": "excessive-diameter", "expected": "INVALID", "part": {"length_mm": 120, "width_mm": 80, "height_mm": 15, "bore_diameter_mm": 80, "bore_depth_mm": 15, "material_grade": "AL6061", "tolerance_class": "IT7"}}
+  ]
+}

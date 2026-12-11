@@ -2,3 +2,9 @@
 .venv/
 __pycache__/
 .DS_Store
+.variantpilot/
+.streamlit/secrets.toml
+*.sqlite3
+*.sqlite3-*
+playwright-report/
+test-results/
